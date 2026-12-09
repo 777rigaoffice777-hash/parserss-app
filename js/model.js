@@ -1,0 +1,186 @@
+// Логика данных — та же, что у страницы ParserSS на компьютере (tools/vscode-parserss/results.js, panel.js,
+// parser/run.js в закрытом репозитории): выгода, метки, расписание, счётчики. Меняется там — меняется и здесь.
+
+export const PERIODS = [['today', 'за сегодня'], ['today-2', 'за 2 дня'], ['today-5', 'за 5 дней'], ['all', 'все объявления']];
+export const FREQS = [['manual', 'только кнопкой'], ['1h', 'каждый час'], ['3h', 'каждые 3 часа'], ['6h', 'каждые 6 часов'], ['12h', '2 раза в день'], ['24h', 'раз в день']];
+export const AT_FREQS = ['24h', '12h']; // для них важно время
+export const periodName = (p) => (PERIODS.find(([k]) => k === p) || [])[1] || '';
+export const GONE_DAYS = 5; // снятые с ss.com видны ещё 5 дней, потом скрываются
+
+export const short = (title) => String(title || '').split(' › ').pop();
+export const coll = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
+
+export function plural(n, one = 'объявление', few = 'объявления', many = 'объявлений') {
+  const a = n % 10, b = n % 100;
+  return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
+}
+export const num = (n) => Number(n).toLocaleString('ru-RU', { maximumFractionDigits: 2 });
+export const money = (n) => (n == null ? '' : num(n) + ' €');
+export const dayMonth = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }); };
+export const hm = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); };
+
+// «сегодня в 22:05», «вчера в 12:07», «07.12 в 12:00»
+export function when(iso, now = new Date()) {
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  const day = (x) => { const c = new Date(x); c.setHours(0, 0, 0, 0); return c.getTime(); };
+  const diff = Math.round((day(d) - day(now)) / 864e5);
+  const t = hm(d);
+  return diff === 0 ? 'сегодня в ' + t : diff === -1 ? 'вчера в ' + t : diff === 1 ? 'завтра в ' + t : dayMonth(d) + ' в ' + t;
+}
+export function ago(iso, now = Date.now()) {
+  const m = Math.round((now - new Date(iso)) / 60000);
+  if (!(m >= 0)) return '';
+  if (m < 1) return 'только что';
+  if (m < 60) return m + ' мин назад';
+  const h = Math.round(m / 60);
+  return h < 24 ? h + ' ч назад' : Math.round(h / 24) + ' дн назад';
+}
+
+// Кто запустил парсинг и где он шёл: «☁» — на серверах GitHub.
+export const trigName = (r) => (r.host === 'github' ? '☁ ' : '') + (({ schedule: 'по расписанию', save: 'после сохранения', phone: 'с телефона' })[r.trigger] || 'кнопкой');
+
+// --- Результаты ---------------------------------------------------------------------------------------------
+export const VERDICT = { buy: ['брать', 'buy'], haggle: ['торговаться', 'haggle'], skip: ['не брать', 'skip'] };
+export const CHECK = { new: '✓ похоже, правда новое', used: '⚠ похоже, б/у', unclear: '? не ясно, новое ли' };
+// На ss.com продавец сам пишет «нов.» или «б/у» в колонке «Сост.».
+export const condOf = (x) => { const k = Object.keys(x.params || {}).find((p) => /^сост/i.test(p)); return k ? String(x.params[k]) : ''; };
+export const isNewCond = (x) => /^нов/i.test(condOf(x));
+export const cityOf = (x) => String(x.city || '').trim();
+export const pv = (x, k) => { const v = (x.params || {})[k]; return v && v !== '-' ? String(v) : ''; };
+const goneVisible = (x, now) => !x.goneAt || now - Date.parse(x.goneAt) < GONE_DAYS * 864e5;
+
+// Последний успешный запуск каждого раздела: для метки «свежее» и «спарсено … за …».
+export function lastRuns(runs) {
+  const out = {};
+  for (const r of runs || []) for (const s of r.sections || []) if (!s.error) out[s.url] = { at: r.at, period: s.period };
+  return out;
+}
+
+export function buildRows(listings, appraisals, runs, now = Date.now()) {
+  const last = lastRuns(runs);
+  return Object.values(listings || {}).filter((x) => goneVisible(x, now)).map((x) => {
+    const a = (appraisals || {})[x.id] || null;
+    const newPrice = a && Number.isFinite(Number(a.newPrice)) && Number(a.newPrice) > 0 ? Number(a.newPrice) : null;
+    const save = newPrice != null && x.price != null ? newPrice - x.price : null;
+    const pct = save != null ? Math.round((save / newPrice) * 100) : null;
+    return { ...x, a, newPrice, save, pct, gone: !!x.goneAt,
+      fresh: !x.goneAt && !!last[x.section] && x.firstSeenAt === last[x.section].at };
+  });
+}
+
+// Колонки раздела ss.com (params) — только когда в списке один раздел: у разных разделов они разные.
+export function colsFor(list) {
+  if (new Set(list.map((x) => x.section)).size !== 1) return [];
+  const keys = [];
+  for (const x of list) for (const k of Object.keys(x.params || {})) if (!keys.includes(k)) keys.push(k);
+  return keys;
+}
+
+export const FIRST_DIR = { save: -1, used: 1, new: 1, city: 1 };
+const VAL = { save: (x) => x.save, used: (x) => x.price, new: (x) => x.newPrice };
+
+// Отбор и сортировка как на странице результатов: снятые всегда ниже действующих, без значения — внизу.
+export function selectRows(rows, f) {
+  const cols = colsFor(rows.filter((x) => !f.sec || x.section === f.sec));
+  const q = (f.q || '').trim().toLowerCase();
+  const list = rows.filter((x) => (!f.sec || x.section === f.sec) && (!f.fresh || x.fresh)
+    && (!f.city || cityOf(x) === f.city)
+    && cols.every((k) => !(f.cols || {})[k] || pv(x, k) === f.cols[k])
+    && (!q || (x.title + ' ' + Object.values(x.params || {}).join(' ') + ' ' + (x.city || '') + ' ' + ((x.a && x.a.model) || '')).toLowerCase().includes(q)));
+  let key = f.sortKey || 'save';
+  if (key.startsWith('p:') && !cols.includes(key.slice(2))) key = 'save';
+  const dir = key === f.sortKey ? f.sortDir || -1 : -1;
+  const isText = key.startsWith('p:') || key === 'city';
+  const get = key === 'city' ? (x) => cityOf(x) || null : key.startsWith('p:') ? (x) => pv(x, key.slice(2)) || null : VAL[key];
+  const fresh = (a, b) => String(b.firstSeenAt).localeCompare(String(a.firstSeenAt)) || Number(b.id) - Number(a.id);
+  list.sort((a, b) => {
+    if (a.gone !== b.gone) return a.gone ? 1 : -1;
+    const va = get(a), vb = get(b);
+    if (va == null && vb == null) return fresh(a, b);
+    if (va == null) return 1;
+    if (vb == null) return -1;
+    return (isText ? coll.compare(va, vb) : va - vb) * dir || fresh(a, b);
+  });
+  return { list, cols, key, dir };
+}
+
+// Счётчики раздела для «Результат (N, дешевле нового K)»: снятые не считаются.
+export function countsBySection(listings, appraisals) {
+  const out = {};
+  for (const x of Object.values(listings || {})) {
+    if (x.goneAt) continue;
+    const c = out[x.section] || (out[x.section] = { n: 0, rated: 0, cheaper: 0 });
+    c.n++;
+    const a = (appraisals || {})[x.id];
+    if (a) {
+      c.rated++;
+      if (a.newPrice > 0 && x.price != null && a.newPrice > x.price) c.cheaper++;
+    }
+  }
+  return out;
+}
+
+// --- Расписание (как parser/run.js) ---------------------------------------------------------------------------
+export function due(sec, lastAt, now = new Date()) {
+  const f = (sec && sec.frequency) || '24h';
+  if (f === 'manual') return false;
+  const last = lastAt ? new Date(lastAt) : null;
+  if (f === '24h' || f === '12h') {
+    const [h, m] = String((sec && sec.dailyAt) || '12:00').split(':').map(Number);
+    const slot = new Date(now);
+    slot.setHours(h || 0, m || 0, 0, 0);
+    if (f === '12h') { while (slot > now) slot.setHours(slot.getHours() - 12); if (now - slot >= 12 * 3600e3) slot.setHours(slot.getHours() + 12); }
+    else if (slot > now) slot.setDate(slot.getDate() - 1);
+    return !last || last < slot;
+  }
+  return !last || now - last >= Number(f.replace('h', '')) * 3600e3;
+}
+export function nextAt(sec, lastAt, now = new Date()) {
+  const f = (sec && sec.frequency) || '24h';
+  if (f === 'manual') return null;
+  if (due(sec, lastAt, now)) return now.toISOString();
+  if (f === '24h' || f === '12h') {
+    const [h, m] = String(sec.dailyAt || '12:00').split(':').map(Number);
+    const step = f === '24h' ? 24 : 12;
+    const slot = new Date(now);
+    slot.setHours(h || 0, m || 0, 0, 0);
+    slot.setHours(slot.getHours() - 24);
+    while (slot <= now) slot.setHours(slot.getHours() + step);
+    return slot.toISOString();
+  }
+  return new Date(new Date(lastAt).getTime() + Number(f.replace('h', '')) * 3600e3).toISOString();
+}
+export function lastRunAtFor(runs, url) {
+  for (let i = (runs || []).length - 1; i >= 0; i--) if ((runs[i].sections || []).some((s) => s.url === url)) return runs[i].at;
+  return null;
+}
+export function lastFor(runs, url) {
+  for (let i = (runs || []).length - 1; i >= 0; i--) {
+    const s = (runs[i].sections || []).find((x) => x.url === url);
+    if (s) return { at: runs[i].at, ...s };
+  }
+  return null;
+}
+
+// --- Настройки (как server.js: merge и проверка разделов) -----------------------------------------------------
+// Порядок ключей — как в схеме; значения, которых нет в схеме, не теряются.
+export function mergeSettings(schema, oldValues, newValues) {
+  const out = {};
+  for (const [g, gs] of Object.entries(schema.properties || {})) {
+    const src = newValues[g] || {};
+    const old = oldValues[g] && typeof oldValues[g] === 'object' ? oldValues[g] : {};
+    const grp = {};
+    for (const k of Object.keys(gs.properties || {})) if (k in src) grp[k] = src[k];
+    for (const [k, v] of Object.entries(old)) if (!(k in grp)) grp[k] = v;
+    out[g] = grp;
+  }
+  for (const [k, v] of Object.entries(oldValues)) if (!(k in out)) out[k] = v;
+  return out;
+}
+const PERIOD_KEYS = PERIODS.map(([k]) => k), FREQ_KEYS = FREQS.map(([k]) => k);
+export function sectionsValid(v) {
+  return Array.isArray(v) && v.every((x) => x && typeof x.title === 'string' && typeof x.url === 'string'
+    && /^https:\/\/www\.ss\.com\/ru\/(?:[a-z0-9-]+\/)+$/.test(x.url) && (x.period === undefined || PERIOD_KEYS.includes(x.period))
+    && (x.frequency === undefined || FREQ_KEYS.includes(x.frequency)) && (x.dailyAt === undefined || /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(x.dailyAt)));
+}

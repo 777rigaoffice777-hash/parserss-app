@@ -1,0 +1,711 @@
+// ParserSS на телефоне: то же, что страница ParserSS в VS Code, — находки с выгодой, разделы с расписанием,
+// история парсинга, магазины для сравнения. Данные и настройки — в закрытом репозитории ParserSS на GitHub,
+// парсинг по кнопке — на серверах GitHub (workflow parse.yml). Весь текст из данных выводится только как текст.
+import * as api from './api.js';
+import * as M from './model.js';
+
+const APP_VERSION = '1.0.0';
+const SNAP = 'parserss.data';
+const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
+  + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
+  + '&target_name=777rigaoffice777-hash&expires_in=366&contents=write&actions=write';
+
+// --- Мелочи ----------------------------------------------------------------------------------------------------
+const $ = (s, r = document) => r.querySelector(s);
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on') && typeof v === 'function') e.addEventListener(k.slice(2), v);
+    else if (['value', 'checked', 'disabled', 'hidden', 'selected'].includes(k)) e[k] = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c);
+  return e;
+}
+const ICONS = {
+  tag: '<path d="M3 12.2V4a1 1 0 0 1 1-1h8.2a1 1 0 0 1 .7.3l8 8a1 1 0 0 1 0 1.4l-8.2 8.2a1 1 0 0 1-1.4 0l-8-8a1 1 0 0 1-.3-.7z"/><circle cx="7.5" cy="7.5" r="1.6"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  more: '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  out: '<path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/>',
+  sort: '<path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/>',
+  filter: '<path d="M4 5h16l-6 7v6l-4 2v-8z"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  play: '<path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+};
+function icon(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('aria-hidden', 'true');
+  s.setAttribute('class', 'ico');
+  s.innerHTML = ICONS[name]; // только свои постоянные рисунки, без данных
+  return s;
+}
+const safeHttps = (u) => { try { const x = new URL(u); return x.protocol === 'https:' ? x.href : null; } catch { return null; } };
+const ssUrl = (u) => { const h = safeHttps(u); return h && /^https:\/\/(www\.)?ss\.com\//.test(h) ? h : null; };
+const thumbUrl = (u) => { const h = safeHttps(u); return h && /^https:\/\/([a-z0-9-]+\.)*ss\.com\//.test(h) ? h : null; };
+const shopName = (a) => a.newShop || (safeHttps(a.newUrl) ? new URL(a.newUrl).hostname.replace(/^www\./, '') : 'магазин');
+
+let toastTimer = null;
+function toast(text, kind) {
+  const t = $('#toast');
+  t.textContent = text;
+  t.className = 'toast show' + (kind ? ' ' + kind : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.className = 'toast'; }, kind === 'bad' ? 6000 : 3500);
+}
+
+// --- Состояние --------------------------------------------------------------------------------------------------
+const S = {
+  data: null,      // { sha, listings, appraisals, runs, settings, schema, version, checkedAt }
+  tab: 'finds',
+  f: { sec: '', fresh: false, q: '', sortKey: 'save', sortDir: -1, city: '', cols: {} },
+  shown: 40,
+  open: new Set(), // раскрытые карточки
+  draft: null,     // правки разделов и магазинов до «Сохранить»: { sections, compare }
+  cloud: { runs: [], requestedAt: 0, wasActive: false },
+  error: '',
+  tree: null,      // дерево разделов ss.com (data/sscat.json), грузится при «Добавить раздел»
+};
+const TABS = ['finds', 'sections', 'history', 'more'];
+
+function loadSnapshot() {
+  try { const d = JSON.parse(localStorage.getItem(SNAP) || 'null'); if (d && d.sha) S.data = d; } catch { /* нет снимка */ }
+}
+function saveSnapshot() {
+  try { localStorage.setItem(SNAP, JSON.stringify(S.data)); } catch { /* память телефона полна — без снимка */ }
+}
+
+// --- Загрузка данных ----------------------------------------------------------------------------------------------
+let refreshing = null;
+function refresh(force) {
+  if (refreshing) return refreshing;
+  refreshing = (async () => {
+    $('#sync').classList.add('spin');
+    try {
+      const sha = await api.headSha();
+      if (!force && S.data && S.data.sha === sha) { S.data.checkedAt = Date.now(); S.error = ''; paintHeader(); return; }
+      const files = ['data/listings.json', 'data/appraisals.json', 'data/runs.json', 'config/settings.json', 'config/settings.schema.json', 'parser/version.json'];
+      const [listings, appraisals, runs, settings, schema, version] = await Promise.all(files.map((p) => api.json(p, sha)));
+      S.data = { sha, listings: listings || {}, appraisals: appraisals || {}, runs: Array.isArray(runs) ? runs : [],
+        settings: settings || {}, schema: schema || { properties: {} }, version, checkedAt: Date.now() };
+      S.error = '';
+      saveSnapshot();
+      render();
+    } catch (e) {
+      fail(e);
+    } finally {
+      $('#sync').classList.remove('spin');
+      refreshing = null;
+    }
+  })();
+  return refreshing;
+}
+function fail(e) {
+  if (e && e.kind === 'auth') { api.clearAuth(); renderLogin(e.message); return; }
+  S.error = (e && e.message) || 'Что-то пошло не так.';
+  paintHeader();
+  toast(S.error, 'bad');
+}
+
+// Запуски парсера на GitHub: часто, пока идёт, иначе раз в минуту.
+const ACTIVE = ['queued', 'in_progress', 'waiting', 'requested', 'pending'];
+function cloudActive() {
+  const r = S.cloud.runs[0];
+  if (r && ACTIVE.includes(r.status)) return r;
+  if (Date.now() - S.cloud.requestedAt < 90e3 && !(r && Date.parse(r.createdAt) >= S.cloud.requestedAt - 5e3)) return { status: 'starting' };
+  return null;
+}
+let pollTimer = null;
+async function pollRuns() {
+  clearTimeout(pollTimer);
+  if (!api.auth()) return;
+  if (document.visibilityState === 'visible') {
+    try { S.cloud.runs = await api.runs(); } catch { /* в следующий раз */ }
+    const active = !!cloudActive();
+    if (S.cloud.wasActive && !active) setTimeout(() => refresh(true), 2500); // парсинг закончился — забрать данные
+    S.cloud.wasActive = active;
+    paintHeader();
+    if (S.tab === 'sections') paintCloud();
+  }
+  pollTimer = setTimeout(pollRuns, cloudActive() ? 8000 : 60000);
+}
+
+async function parseOnGithub(urls) {
+  if (S.draft && dirty()) { toast('Сначала нажмите «Сохранить»: парсер берёт сохранённые разделы.', 'bad'); return; }
+  try {
+    await api.dispatch(urls);
+    S.cloud.requestedAt = Date.now();
+    S.cloud.wasActive = true;
+    toast('Парсинг запущен на GitHub. Обычно это занимает 1–2 минуты.');
+    paintHeader();
+    if (S.tab === 'sections') paintCloud();
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(pollRuns, 5000);
+  } catch (e) { fail(e); }
+}
+
+// --- Шапка и навигация ------------------------------------------------------------------------------------------
+function lastRun() { const r = (S.data && S.data.runs) || []; return r.length ? r[r.length - 1] : null; }
+function paintHeader() {
+  const st = $('#status');
+  if (!st) return;
+  const act = cloudActive();
+  st.className = 'status' + (act ? ' busy' : S.error ? ' bad' : '');
+  st.textContent = act ? (act.status === 'in_progress' ? 'Парсит на GitHub…' : 'Запускаю парсинг…')
+    : S.error ? 'Нет связи с GitHub'
+    : S.data && S.data.checkedAt ? 'Обновлено в ' + M.hm(S.data.checkedAt) : '';
+}
+function go(tab) {
+  if (!TABS.includes(tab)) tab = 'finds';
+  if (location.hash !== '#' + tab) history.replaceState(null, '', '#' + tab);
+  S.tab = tab;
+  render();
+  window.scrollTo(0, 0);
+}
+
+function render() {
+  if (!$('#screen')) return;
+  for (const b of document.querySelectorAll('.nav button')) b.setAttribute('aria-current', b.dataset.tab === S.tab ? 'page' : 'false');
+  paintHeader();
+  const scr = $('#screen');
+  if (!S.data) {
+    scr.replaceChildren(el('div', { class: 'empty-state' }, el('div', { class: 'loader' }), el('p', { text: 'Загружаю данные с GitHub…' })));
+    return;
+  }
+  const y = window.scrollY;
+  const same = scr.dataset.tab === S.tab;
+  scr.dataset.tab = S.tab;
+  scr.replaceChildren(({ finds: screenFinds, sections: screenSections, history: screenHistory, more: screenMore })[S.tab]());
+  if (same) window.scrollTo(0, y);
+  paintSavebar();
+}
+
+// --- Находки ------------------------------------------------------------------------------------------------------
+function savedSections() { return ((S.data.settings.search || {}).sections || []).filter((s) => s && s.url); }
+function screenFinds() {
+  const d = S.data;
+  const rows = M.buildRows(d.listings, d.appraisals, d.runs);
+  const secs = [...new Map([...savedSections().map((s) => [s.url, s.title]), ...rows.map((x) => [x.section, x.sectionTitle || x.section])]).entries()]
+    .filter(([u]) => rows.some((x) => x.section === u));
+  if (S.f.sec && !secs.some(([u]) => u === S.f.sec)) S.f.sec = '';
+  const wrap = el('section', { class: 'screen finds' });
+  const head = el('header', { class: 'screen-head' }, el('h1', {}, 'Находки', el('span', { class: 'h-count', id: 'f-count' })), el('p', { class: 'lede', id: 'f-lede' }), el('p', { class: 'parsed', id: 'f-parsed' }));
+  wrap.append(head);
+  if (secs.length > 1) {
+    wrap.append(el('div', { class: 'chips', role: 'tablist' },
+      [['', 'Все разделы'], ...secs.map(([u, t]) => [u, M.short(t)])].map(([u, t]) => el('button', { class: 'chip' + (S.f.sec === u ? ' on' : ''), type: 'button',
+        onclick: () => { S.f.sec = u; S.f.cols = {}; S.shown = 40; render(); } }, t))));
+  }
+  const q = el('input', { type: 'search', placeholder: 'Модель, память, город…', 'aria-label': 'Поиск', value: S.f.q,
+    oninput: (e) => { S.f.q = e.target.value; S.shown = 40; paintFinds(); } });
+  wrap.append(el('label', { class: 'search' }, icon('search'), q));
+  wrap.append(el('div', { class: 'toolbar' },
+    el('button', { type: 'button', class: 'pill', id: 'f-sort', onclick: sortSheet }, icon('sort'), el('span')),
+    el('button', { type: 'button', class: 'pill', id: 'f-filt', onclick: filterSheet }, icon('filter'), el('span')),
+    el('button', { type: 'button', class: 'pill toggle', id: 'f-fresh', 'aria-pressed': String(S.f.fresh),
+      onclick: () => { S.f.fresh = !S.f.fresh; S.shown = 40; paintFinds(); } }, 'Свежие')));
+  wrap.append(el('div', { id: 'f-list', class: 'cards' }));
+  wrap.append(el('button', { type: 'button', class: 'more-btn', id: 'f-more', hidden: true, onclick: () => { S.shown += 40; paintFinds(); } }, 'Показать ещё'));
+  queueMicrotask(paintFinds);
+  return wrap;
+}
+const SORT_NAMES = { save: 'Выгода, €', used: 'Цена б/у, €', new: 'Цена нового, €', city: 'Город' };
+function sortName(key) { return SORT_NAMES[key] || (key.startsWith('p:') ? key.slice(2) : key); }
+function paintFinds() {
+  const d = S.data;
+  const rows = M.buildRows(d.listings, d.appraisals, d.runs);
+  const { list, cols, key, dir } = M.selectRows(rows, S.f);
+  const inSec = rows.filter((x) => !S.f.sec || x.section === S.f.sec);
+  const live = inSec.filter((x) => !x.gone), goneN = inSec.length - live.length;
+  const rated = live.filter((x) => x.a).length, cheaper = live.filter((x) => x.save != null && x.save > 0).length;
+  $('#f-count').textContent = String(live.length);
+  $('#f-lede').textContent = live.length
+    ? 'Дешевле нового: ' + cheaper + ' из ' + live.length + '.' + (rated < live.length ? ' Ждут оценки: ' + (live.length - rated) + '.' : '')
+      + (goneN ? ' Снято с ss.com: ' + goneN + ' (серые, видны ' + M.GONE_DAYS + ' дней).' : '')
+    : 'Пока пусто.';
+  const last = M.lastRuns(d.runs);
+  const urls = S.f.sec ? [S.f.sec] : [...new Set(inSec.map((x) => x.section))];
+  $('#f-parsed').textContent = urls.map((u) => {
+    const r = last[u], name = M.short((savedSections().find((s) => s.url === u) || {}).title || (inSec.find((x) => x.section === u) || {}).sectionTitle || u);
+    return (urls.length > 1 ? name + ': ' : '') + (r ? 'спарсено ' + M.when(r.at) + ', ' + (M.periodName(r.period) || 'период не записан') : 'ещё не парсился');
+  }).join('. ');
+  $('#f-sort span').textContent = sortName(key) + (dir < 0 ? ' ↓' : ' ↑');
+  const nf = (S.f.city ? 1 : 0) + Object.values(S.f.cols).filter(Boolean).length;
+  $('#f-filt span').textContent = nf ? 'Фильтры: ' + nf : 'Фильтры';
+  $('#f-filt').classList.toggle('on', nf > 0);
+  $('#f-fresh').setAttribute('aria-pressed', String(S.f.fresh));
+  const box = $('#f-list');
+  if (!list.length) {
+    box.replaceChildren(el('div', { class: 'empty-state small' }, el('p', { text: rows.length
+      ? 'Под выбранные фильтры ничего не подходит.' : 'Находок пока нет. Добавьте раздел на вкладке «Разделы» и нажмите «Спарсить».' })));
+  } else box.replaceChildren(...list.slice(0, S.shown).map((x, i) => findCard(x, i + 1, cols)));
+  $('#f-more').hidden = list.length <= S.shown;
+  $('#f-more').textContent = 'Показать ещё (' + (list.length - Math.min(S.shown, list.length)) + ')';
+}
+
+function findCard(x, n, cols) {
+  const a = x.a;
+  const v = a && M.VERDICT[a.verdict];
+  const tier = x.save == null ? 'none' : x.save > 0 ? 'good' : x.save < 0 ? 'bad' : 'even';
+  const open = S.open.has(x.id);
+  const isNew = M.isNewCond(x);
+  const badges = [
+    x.fresh ? el('span', { class: 'badge fresh', text: 'свежее' }) : null,
+    x.gone ? el('span', { class: 'badge gone', text: 'снято ' + M.dayMonth(x.goneAt) }) : null,
+    isNew ? el('span', { class: 'badge cond', text: 'новое со слов продавца' }) : null,
+    isNew && a && M.CHECK[a.conditionCheck] ? el('span', { class: 'badge check ' + a.conditionCheck, text: M.CHECK[a.conditionCheck] }) : null,
+    isNew && (!a || a.conditionCheck !== 'used') && x.save > 0
+      ? (a && a.conditionCheck === 'unclear'
+        ? el('span', { class: 'badge deal maybe', text: '🆕? если новое — дешевле магазина на ' + M.money(x.save) })
+        : el('span', { class: 'badge deal', text: '🆕 новое дешевле магазина на ' + M.money(x.save) }))
+      : null,
+  ].filter(Boolean);
+  const params = Object.entries(x.params || {}).filter(([, val]) => val && val !== '-');
+  const thumb = thumbUrl(x.thumb);
+  const sticker = x.save == null
+    ? el('div', { class: 'sticker ' + (a ? 'none' : 'wait') }, el('b', { text: a ? 'новый' : 'ждёт' }), el('small', { text: a ? 'не найден' : 'оценки' }))
+    : x.save >= 0
+      ? el('div', { class: 'sticker good' }, el('b', { text: '−' + M.num(x.save) + ' €' }), el('small', { text: x.pct + ' % дешевле нового' }))
+      : el('div', { class: 'sticker bad' }, el('b', { text: '+' + M.num(-x.save) + ' €' }), el('small', { text: Math.abs(x.pct) + ' % дороже нового' }));
+  const card = el('article', { class: 'find tier-' + tier + (x.gone ? ' gone' : '') + (open ? ' open' : ''), 'data-id': x.id },
+    el('div', { class: 'find-top' },
+      el('div', { class: 'ph' }, el('span', { class: 'rn', text: String(n) }),
+        thumb ? el('img', { src: thumb, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => e.target.remove() }) : null),
+      el('div', { class: 'find-main' },
+        el('h3', { class: 'find-title', text: x.title || 'объявление' }),
+        el('div', { class: 'find-sub' }, cityOrDash(x), ...params.slice(0, 6).map(([k, val]) => el('span', { class: 'param' }, el('i', { text: k }), ' ' + val))))),
+    badges.length ? el('div', { class: 'badges' }, badges) : null,
+    el('div', { class: 'prices' },
+      el('div', { class: 'price used' }, el('span', { text: 'б/у' }), el('b', { text: x.price != null ? M.money(x.price) : (x.priceText || '—') })),
+      el('div', { class: 'price new' }, el('span', { text: 'новый' }),
+        a && x.newPrice != null ? el('b', { text: M.money(x.newPrice) }) : el('b', { class: 'muted', text: '—' }),
+        a && x.newPrice != null ? el('em', { text: shopName(a) + (a.analog ? ', аналог' : '') }) : null),
+      sticker),
+    v || (a && a.note) ? el('div', { class: 'verdict' },
+      v ? el('span', { class: 'v ' + v[1], text: v[0] + (a.verdict === 'haggle' && a.haggleTo ? ' до ' + M.money(a.haggleTo) : '') }) : null,
+      a && a.note ? el('p', { class: 'note', text: a.note }) : null) : null,
+    open ? details(x) : null);
+  card.addEventListener('click', (e) => {
+    if (e.target.closest('a, button, summary, details')) return;
+    if (S.open.has(x.id)) S.open.delete(x.id); else S.open.add(x.id);
+    card.replaceWith(findCard(x, n, cols));
+  });
+  return card;
+}
+const cityOrDash = (x) => el('span', { class: 'city', text: M.cityOf(x) || 'город не указан' });
+
+function details(x) {
+  const a = x.a;
+  const box = el('div', { class: 'details' });
+  if (a && a.model) box.append(el('p', {}, el('span', { class: 'dk', text: 'Модель: ' }), a.model + (a.analog ? ' (сравнили с аналогом)' : '')));
+  if (a && a.newCurrency && a.newCurrency !== 'EUR' && a.newPriceLocal != null) {
+    box.append(el('p', { class: 'muted', text: 'Цена нового ' + M.num(a.newPriceLocal) + ' ' + a.newCurrency + ', курс ЕЦБ '
+      + Number(a.fxRate).toLocaleString('ru-RU', { maximumFractionDigits: 6 }) + (a.fxDate ? ' на ' + String(a.fxDate).split('-').reverse().join('.') : '') }));
+  }
+  if (a && a.usedMedian) box.append(el('p', {}, el('span', { class: 'dk', text: 'Обычно б/у: ' }), M.money(a.usedMedian)));
+  if (a && a.conditionNote && M.isNewCond(x)) box.append(el('p', {}, el('span', { class: 'dk', text: 'Проверка «нового»: ' }), a.conditionNote));
+  if (a && Array.isArray(a.askSeller) && a.askSeller.length) {
+    const text = a.askSeller.join('\n');
+    box.append(el('div', { class: 'ask' }, el('p', { class: 'dk', text: 'Спросить у продавца' }),
+      el('ol', {}, a.askSeller.map((q) => el('li', { text: q }))),
+      el('button', { type: 'button', class: 'btn ghost small', onclick: async (e) => {
+        const b = e.currentTarget;
+        try { await navigator.clipboard.writeText(text); b.lastChild.textContent = ' Скопировано'; }
+        catch { b.lastChild.textContent = ' Не скопировалось'; }
+        setTimeout(() => { b.lastChild.textContent = ' Скопировать вопросы'; }, 2500);
+      } }, icon('copy'), el('span', { text: ' Скопировать вопросы' }))));
+  }
+  box.append(el('p', { class: 'muted', text: 'Найдено ' + M.when(x.firstSeenAt) + (a && a.checkedAt ? '. Оценено ' + M.when(a.checkedAt) + '.' : '. Ещё не оценено.') }));
+  if (x.gone) box.append(el('p', { class: 'muted', text: 'Объявления на ss.com больше нет: продано или закончился срок. Карточка исчезнет '
+    + M.dayMonth(Date.parse(x.goneAt) + M.GONE_DAYS * 864e5) + '.' }));
+  const links = el('div', { class: 'links' });
+  const ss = !x.gone && ssUrl(x.url);
+  if (ss) links.append(el('a', { class: 'btn primary', href: ss, target: '_blank', rel: 'noopener noreferrer' }, 'Открыть на ss.com', icon('out')));
+  const shop = a && safeHttps(a.newUrl);
+  if (shop) links.append(el('a', { class: 'btn ghost', href: shop, target: '_blank', rel: 'noopener noreferrer' }, 'Новый в ' + shopName(a), icon('out')));
+  if (links.children.length) box.append(links);
+  return box;
+}
+
+// Сортировка и фильтры — снизу выезжающие панели.
+function sortSheet() {
+  const rows = M.buildRows(S.data.listings, S.data.appraisals, S.data.runs);
+  const { cols, key, dir } = M.selectRows(rows, S.f);
+  const keys = ['save', 'used', 'new', 'city', ...cols.map((k) => 'p:' + k)];
+  sheet('Сортировка', el('div', { class: 'opts' }, keys.map((k) => el('button', { type: 'button', class: 'opt' + (k === key ? ' on' : ''),
+    onclick: () => {
+      if (k === key) { S.f.sortKey = k; S.f.sortDir = -dir; }
+      else { S.f.sortKey = k; S.f.sortDir = M.FIRST_DIR[k] || 1; }
+      closeSheet(); paintFinds();
+    } }, el('span', { text: sortName(k) }), el('b', { text: k === key ? (dir < 0 ? '↓ по убыванию' : '↑ по возрастанию') : '' })))),
+  'Нажмите ещё раз на выбранное, чтобы отсортировать в обратную сторону.');
+}
+function filterSheet() {
+  const rows = M.buildRows(S.data.listings, S.data.appraisals, S.data.runs).filter((x) => !S.f.sec || x.section === S.f.sec);
+  const { cols } = M.selectRows(rows, S.f);
+  const pick = (label, vals, cur, onchange) => el('label', { class: 'field' }, el('span', { text: label }),
+    el('select', { onchange: (e) => { onchange(e.target.value); S.shown = 40; paintFinds(); } },
+      el('option', { value: '', text: 'все' }), vals.map((v) => el('option', { value: v, text: v, selected: v === cur }))));
+  const cities = [...new Set(rows.map(M.cityOf).filter(Boolean))].sort(M.coll.compare);
+  if (S.f.city && !cities.includes(S.f.city)) cities.push(S.f.city);
+  sheet('Показать только', el('div', { class: 'form' },
+    pick('Город', cities, S.f.city, (v) => { S.f.city = v; }),
+    cols.map((k) => pick(k, [...new Set(rows.map((x) => M.pv(x, k)).filter(Boolean))].sort(M.coll.compare), S.f.cols[k], (v) => { S.f.cols[k] = v; })),
+    el('button', { type: 'button', class: 'btn ghost', onclick: () => { S.f.city = ''; S.f.cols = {}; S.f.fresh = false; closeSheet(); paintFinds(); } }, 'Сбросить фильтры')),
+  cols.length ? '' : 'Колонки раздела (память, частота…) появляются, когда выбран один раздел.');
+}
+
+// --- Разделы ------------------------------------------------------------------------------------------------------
+function cloneSettings() {
+  const st = S.data.settings, sc = S.data.schema.properties || {};
+  const cmp = {};
+  for (const k of Object.keys((sc.compare || {}).properties || {})) cmp[k] = [...(((st.compare || {})[k]) || sc.compare.properties[k].default || [])];
+  return { sections: savedSections().map((s) => ({ ...s })), compare: cmp };
+}
+function draft() { if (!S.draft) S.draft = cloneSettings(); return S.draft; }
+function dirty() { return !!S.draft && JSON.stringify(S.draft) !== JSON.stringify(cloneSettings()); }
+
+function screenSections() {
+  const d = S.data;
+  const list = (S.draft || cloneSettings()).sections;
+  const counts = M.countsBySection(d.listings, d.appraisals);
+  const saved = new Set(savedSections().map((s) => s.url));
+  const wrap = el('section', { class: 'screen sections' },
+    el('header', { class: 'screen-head' }, el('h1', { text: 'Разделы' }), el('p', { class: 'lede', text: 'Что парсим на ss.com. Период и расписание — у каждого раздела свои.' })),
+    el('div', { class: 'cloud', id: 'cloud' }));
+  wrap.append(el('ol', { class: 'secs' }, list.map((s, i) => {
+    const last = M.lastFor(d.runs, s.url), c = counts[s.url];
+    const next = saved.has(s.url) ? M.nextAt(s, M.lastRunAtFor(d.runs, s.url)) : null;
+    const freq = s.frequency || '24h';
+    const upd = (k, v) => { const t = draft().sections.find((x) => x.url === s.url); t[k] = v; paintSavebar(); if (k === 'frequency') render(); };
+    const parts = s.title.split(' › ');
+    return el('li', { class: 'sec' + (saved.has(s.url) ? '' : ' unsaved') },
+      el('div', { class: 'sec-head' },
+        el('span', { class: 'sec-n', text: String(i + 1) }),
+        el('div', { class: 'sec-name' }, el('h3', { text: parts.pop() }), parts.length ? el('p', { class: 'path', text: parts.join(' › ') }) : null),
+        el('button', { type: 'button', class: 'round blue', title: 'Спарсить этот раздел', 'aria-label': 'Спарсить этот раздел', disabled: !saved.has(s.url),
+          onclick: () => parseOnGithub([s.url]) }, icon('refresh')),
+        el('button', { type: 'button', class: 'round red', title: 'Убрать раздел', 'aria-label': 'Убрать раздел',
+          onclick: () => { draft().sections = draft().sections.filter((x) => x.url !== s.url); render(); toast('Раздел убран. Нажмите «Сохранить», чтобы перестать его парсить.'); } }, icon('close'))),
+      el('div', { class: 'sec-ctl' },
+        el('label', { class: 'field period' }, el('span', { text: 'Период' }),
+          el('select', { onchange: (e) => upd('period', e.target.value) }, M.PERIODS.map(([k, t]) => el('option', { value: k, text: t, selected: k === (s.period || 'today-5') })))),
+        el('label', { class: 'field freq' + (M.AT_FREQS.includes(freq) ? '' : ' solo') }, el('span', { text: 'Парсить' }),
+          el('select', { onchange: (e) => upd('frequency', e.target.value) }, M.FREQS.map(([k, t]) => el('option', { value: k, text: t, selected: k === freq })))),
+        M.AT_FREQS.includes(freq) ? el('label', { class: 'field at' }, el('span', { text: 'в' }),
+          el('input', { type: 'time', value: s.dailyAt || '12:00', onchange: (e) => upd('dailyAt', e.target.value || '12:00') })) : null),
+      el('p', { class: 'sec-info' },
+        el('span', { text: !saved.has(s.url) ? 'новый — спарсится сразу после «Сохранить»'
+          : last ? 'парсился ' + M.ago(last.at) + (last.period ? ' ' + M.periodName(last.period) : '') + ', ' + (last.found ?? 0) + ' объявл.' : 'ещё не парсился' }),
+        next ? el('span', { class: 'next', text: 'следующий: ' + (Date.parse(next) - Date.now() < 90e3 ? 'в ближайший час' : M.when(next)) }) : null),
+      saved.has(s.url) ? el('button', { type: 'button', class: 'btn ghost small res', onclick: () => { S.f.sec = s.url; S.f.cols = {}; go('finds'); } },
+        'Результат' + (c ? ' (' + c.n + (c.cheaper ? ', дешевле нового ' + c.cheaper : '') + ')' : '')) : null);
+  })));
+  if (!list.length) wrap.append(el('div', { class: 'empty-state small' }, el('p', { text: 'Разделы не выбраны — парсеру нечего смотреть.' })));
+  wrap.append(el('button', { type: 'button', class: 'btn ghost wide', onclick: addSheet }, '+ Добавить раздел'));
+  wrap.append(el('p', { class: 'fine', text: 'По расписанию парсит GitHub круглосуточно, даже когда компьютер выключен. Он проверяет раз в час, кому пора, поэтому запуск бывает на 10–30 минут позже указанного времени.' }));
+  queueMicrotask(paintCloud);
+  return wrap;
+}
+function paintCloud() {
+  const box = $('#cloud');
+  if (!box) return;
+  const act = cloudActive(), r = S.cloud.runs[0], last = lastRun();
+  const mins = (iso) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  const state = act
+    ? (act.status === 'in_progress' ? 'Парсит на GitHub' + (act.startedAt ? (mins(act.startedAt) < 1 ? ', только начал' : ', идёт ' + mins(act.startedAt) + ' мин') : '') + '…'
+      : act.status === 'starting' ? 'Запускаю парсинг на GitHub…' : 'Парсинг в очереди на GitHub…')
+    : last ? 'Последний парсинг ' + M.when(last.at) + ': найдено ' + (last.found ?? 0) + ', новых ' + (last.new ?? 0)
+      + (last.gone ? ', снято ' + last.gone : '') + (last.ok === false ? '. С ошибкой.' : '.')
+    : 'Парсинг ещё не запускался.';
+  box.replaceChildren(...[
+    el('button', { type: 'button', class: 'btn go big', disabled: !!act || !savedSections().length, onclick: () => parseOnGithub([]) }, icon('play'), act ? 'Парсит…' : 'Спарсить все'),
+    el('p', { class: 'cloud-state' + (act ? ' busy' : '') }, state),
+    r && r.status === 'completed' && r.conclusion && r.conclusion !== 'success' && r.conclusion !== 'cancelled'
+      ? el('p', { class: 'cloud-err' }, 'Последний запуск на GitHub не удался. ', el('a', { href: safeHttps(r.url) || '#', target: '_blank', rel: 'noopener noreferrer', text: 'Подробности' }))
+      : null].filter(Boolean));
+}
+
+// «Добавить раздел»: выпадающие списки, как на ss.com (дерево собирает GitHub), или ссылка на раздел.
+async function addSheet() {
+  const body = el('div', { class: 'form' });
+  const pickBox = el('div', { class: 'cascade' });
+  const period = el('select', {}, M.PERIODS.map(([k, t]) => el('option', { value: k, text: t, selected: k === 'today-5' })));
+  const link = el('input', { type: 'url', placeholder: 'https://www.ss.com/ru/…', inputmode: 'url' });
+  const note = el('p', { class: 'fine' });
+  const addBtn = el('button', { type: 'button', class: 'btn primary wide', disabled: true }, 'Добавить раздел');
+  body.append(pickBox,
+    el('label', { class: 'field' }, el('span', { text: 'или ссылка на раздел ss.com' }), link),
+    el('label', { class: 'field' }, el('span', { text: 'Период' }), period), note, addBtn);
+  sheet('Новый раздел', body);
+  const tree = await loadTree();
+  const name = (p) => {
+    const segs = p.split('/').filter(Boolean).slice(1);
+    const names = [];
+    let cur = '/ru/';
+    for (const sg of segs) {
+      const node = tree && tree.nodes[cur];
+      const hit = node && node.c.find(([slug]) => slug === sg);
+      names.push(hit ? hit[1] : sg);
+      cur += sg + '/';
+    }
+    return names.join(' › ');
+  };
+  const chosen = () => {
+    const l = normalizeSsLink(link.value);
+    if (link.value.trim()) return l ? { path: l, title: name(l) } : null;
+    const sels = [...pickBox.querySelectorAll('select')].filter((s) => s.value);
+    if (!sels.length) return null;
+    return { path: sels[sels.length - 1].value, title: sels.map((s) => s.selectedOptions[0].textContent).join(' › ') };
+  };
+  const upd = () => {
+    const c = chosen();
+    addBtn.disabled = !c;
+    note.textContent = link.value.trim() && !c ? 'Нужна ссылка на раздел ss.com, например https://www.ss.com/ru/electronics/computers/noutbooks/' : c ? 'Будет: ' + c.title : '';
+  };
+  const level = (p, i) => {
+    [...pickBox.querySelectorAll('select')].slice(i).forEach((x) => x.closest('label').remove());
+    const node = tree && tree.nodes[p];
+    if (!node || !node.c.length) { upd(); return; }
+    const sel = el('select', { onchange: (e) => { level(e.target.value || p, i + 1); upd(); } },
+      el('option', { value: '', text: i === 0 ? '— раздел ss.com —' : '— весь раздел —' }),
+      node.c.map(([slug, nm]) => el('option', { value: p + slug + '/', text: nm })));
+    pickBox.append(el('label', { class: 'field' }, el('span', { text: i === 0 ? 'Раздел' : 'Подраздел' }), sel));
+    if (i > 0) sel.value = '';
+    upd();
+  };
+  if (tree) level('/ru/', 0);
+  else pickBox.append(el('p', { class: 'fine', text: 'Список разделов ss.com ещё собирается на GitHub. Пока можно вставить ссылку на раздел: откройте его на ss.com и скопируйте адрес.' }));
+  link.addEventListener('input', upd);
+  addBtn.addEventListener('click', () => {
+    const c = chosen();
+    if (!c) return;
+    const url = 'https://www.ss.com' + c.path;
+    if (draft().sections.some((s) => s.url === url)) { toast('Этот раздел уже выбран.'); return; }
+    draft().sections.push({ url, title: c.title, period: period.value, frequency: '24h', dailyAt: '12:00' });
+    closeSheet();
+    render();
+    toast('Раздел добавлен. Нажмите «Сохранить» — он сразу спарсится.');
+  });
+}
+// Ссылку с телефона приводим к виду раздела: /lv/ → /ru/, без периода, «Продают» и страницы.
+function normalizeSsLink(v) {
+  let u;
+  try { u = new URL(v.trim()); } catch { return null; }
+  if (!/^(www\.)?ss\.(com|lv)$/.test(u.hostname)) return null;
+  let p = u.pathname.replace(/^\/(lv|ru|en)\//, '/ru/').replace(/page\d+\.html$/, '');
+  if (!p.endsWith('/')) p += '/';
+  p = p.replace(/\/(today(-\d+)?|sell|buy|hand_over|rent|exchange|filter)\//g, '/').replace(/\/(today(-\d+)?|sell|buy|hand_over|rent|exchange|filter)\/$/g, '/');
+  return /^\/ru\/(?:[a-z0-9-]+\/)+$/.test(p) && !p.startsWith('/ru/msg/') ? p : null;
+}
+async function loadTree() {
+  if (S.tree) return S.tree;
+  try { S.tree = await api.json('data/sscat.json', S.data.sha); } catch { S.tree = null; }
+  return S.tree;
+}
+
+// --- Сохранить / Сбросить -----------------------------------------------------------------------------------
+function paintSavebar() {
+  const bar = $('#savebar');
+  const on = dirty() && (S.tab === 'sections' || S.tab === 'more');
+  bar.hidden = !on;
+  document.body.classList.toggle('has-savebar', on);
+}
+async function saveDraft() {
+  const btn = $('#save');
+  btn.disabled = true;
+  btn.textContent = 'Сохраняю…';
+  const base = cloneSettings(), d = S.draft;
+  const changed = {};
+  if (JSON.stringify(d.sections) !== JSON.stringify(base.sections)) changed.search = { sections: d.sections };
+  for (const k of Object.keys(d.compare)) if (JSON.stringify(d.compare[k]) !== JSON.stringify(base.compare[k])) (changed.compare = changed.compare || {})[k] = d.compare[k];
+  try {
+    if (changed.search && !M.sectionsValid(changed.search.sections)) throw new Error('В списке разделов что-то не так — обновите страницу и попробуйте снова.');
+    for (let i = 0; ; i++) {
+      const cur = await api.fileWithSha('config/settings.json');
+      const merged = M.mergeSettings(S.data.schema, JSON.parse(cur.text), changed);
+      try { await api.writeFile('config/settings.json', JSON.stringify(merged, null, 2) + '\n', cur.sha, 'Настройки изменены в приложении на телефоне'); break; }
+      catch (e) { if (e.kind !== 'conflict' || i >= 2) throw e; }
+    }
+    const was = new Set(base.sections.map((s) => s.url));
+    const added = d.sections.filter((s) => !was.has(s.url)).map((s) => s.url);
+    S.draft = null;
+    await refresh(true);
+    if (added.length) { await parseOnGithub(added); toast('Сохранено. Новые разделы уже парсятся на GitHub.'); }
+    else toast('Сохранено на GitHub.');
+  } catch (e) {
+    if (e.kind === 'auth') { fail(e); return; }
+    toast('Не сохранилось: ' + e.message, 'bad');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Сохранить';
+    paintSavebar();
+  }
+}
+
+// --- История ------------------------------------------------------------------------------------------------------
+function screenHistory() {
+  const runs = S.data.runs;
+  const last = lastRun();
+  return el('section', { class: 'screen history' },
+    el('header', { class: 'screen-head' }, el('h1', { text: 'История' }),
+      el('p', { class: 'lede', text: last ? 'Последний парсинг ' + M.when(last.at) + ' (' + M.ago(last.at) + '): найдено ' + (last.found ?? 0) + ', новых ' + (last.new ?? 0)
+        + (last.gone ? ', снято с ss.com ' + last.gone : '') + (last.ok === false ? '. Закончился с ошибкой.' : '.') : 'Парсинг ещё не запускался.' })),
+    el('ol', { class: 'runs' }, runs.slice(-30).reverse().map((r) => el('li', { class: 'run' + (r.ok === false ? ' bad' : '') },
+      el('div', { class: 'run-top' }, el('b', { text: M.when(r.at) }), el('span', { class: 'who', text: M.trigName(r) })),
+      el('p', { class: 'run-secs', text: (r.sections || []).map((s) => M.short(s.title || s.url) + (s.period ? ' (' + M.periodName(s.period) + ')' : '')).join(', ') || '—' }),
+      el('div', { class: 'nums' },
+        el('span', {}, el('b', { text: String(r.found ?? 0) }), ' найдено'),
+        el('span', {}, el('b', { text: String(r.new ?? 0) }), ' новых'),
+        el('span', {}, el('b', { text: String(r.gone ?? 0) }), ' снято')),
+      r.ok === false ? el('p', { class: 'run-err', text: 'Ошибка: ' + (r.error || 'без описания') }) : null))),
+    runs.length > 30 ? el('p', { class: 'fine', text: 'Показаны последние 30 запусков из ' + runs.length + '.' }) : null,
+    el('p', { class: 'fine', text: '☁ — парсинг шёл на серверах GitHub.' }));
+}
+
+// --- Ещё: магазины, версия, ключ ------------------------------------------------------------------------------
+function screenMore() {
+  const sc = (S.data.schema.properties || {}).compare;
+  const cmp = (S.draft || cloneSettings()).compare;
+  const wrap = el('section', { class: 'screen more' }, el('header', { class: 'screen-head' }, el('h1', { text: 'Ещё' })));
+  if (sc) {
+    let n = 0;
+    const groups = Object.entries(sc.properties || {}).map(([k, s]) => {
+      const items = cmp[k] || [];
+      const add = el('input', { type: 'text', placeholder: 'сайт.lv', 'aria-label': 'Новая площадка', autocapitalize: 'off', spellcheck: 'false' });
+      const commit = () => { const v = add.value.trim(); if (!v) return; draft().compare[k].push(v); render(); };
+      add.addEventListener('keydown', (e) => { if (e.key === 'Enter') commit(); });
+      const first = n + 1;
+      const box = el('details', { class: 'shops', 'data-k': k, open: openShops.has(k), ontoggle: (e) => { if (e.target.open) openShops.add(k); else openShops.delete(k); } },
+        el('summary', {}, el('span', { text: s.title || k }), el('em', { text: items.length ? '№ ' + first + '–' + (first + items.length - 1) : 'пусто' })),
+        s.description ? el('p', { class: 'fine', text: s.description }) : null,
+        el('ol', {}, items.map((v, i) => el('li', {}, el('span', { class: 'n', text: String(++n) }), el('span', { class: 'shop', text: v }),
+          el('button', { type: 'button', class: 'mini', 'aria-label': 'Выше', disabled: i === 0, onclick: () => { const L = draft().compare[k]; [L[i - 1], L[i]] = [L[i], L[i - 1]]; render(); } }, '▲'),
+          el('button', { type: 'button', class: 'mini', 'aria-label': 'Ниже', disabled: i === items.length - 1, onclick: () => { const L = draft().compare[k]; [L[i + 1], L[i]] = [L[i], L[i + 1]]; render(); } }, '▼'),
+          el('button', { type: 'button', class: 'mini red', 'aria-label': 'Убрать', onclick: () => { draft().compare[k].splice(i, 1); render(); } }, '×')))),
+        el('div', { class: 'add-row' }, add, el('button', { type: 'button', class: 'btn ghost small', onclick: commit }, 'Добавить')));
+      return box;
+    });
+    wrap.append(el('div', { class: 'block' }, el('h2', { text: sc.title || 'Где сравниваем цены нового' }), sc.description ? el('p', { class: 'fine', text: sc.description }) : null, groups));
+  }
+  const v = S.data.version;
+  wrap.append(el('div', { class: 'block' }, el('h2', { text: 'Версия' }),
+    v ? el('p', {}, el('b', { text: 'Парсер ' + v.version }), ' от ' + M.when(v.date) + '. ' + (v.changes || '')) : null,
+    el('p', { class: 'fine', text: 'Приложение ' + APP_VERSION + '. Данные проверены ' + (S.data.checkedAt ? M.when(S.data.checkedAt) : '—') + '.' })));
+  const a = api.auth();
+  wrap.append(el('div', { class: 'block' }, el('h2', { text: 'Ключ доступа' }),
+    el('p', { class: 'fine', text: 'Ключ хранится только на этом телефоне и открывает репозиторий ' + (a ? a.repo : '') + '. Потеряли телефон — удалите ключ на github.com в Settings → Developer settings → Personal access tokens.' }),
+    el('button', { type: 'button', class: 'btn danger', onclick: () => { if (confirm('Удалить ключ с этого телефона? Чтобы войти снова, понадобится ключ.')) { api.clearAuth(); localStorage.removeItem(SNAP); location.reload(); } } }, 'Выйти и удалить ключ')));
+  wrap.append(el('div', { class: 'block' }, el('h2', { text: 'Значок на главном экране' }),
+    installBtn ? el('button', { type: 'button', class: 'btn primary', onclick: () => installBtn.prompt() }, 'Установить приложение') : null,
+    el('p', { class: 'fine', text: 'iPhone: в Safari кнопка «Поделиться» → «На экран „Домой“». Android: в Chrome меню ⋮ → «Установить приложение» или «Добавить на главный экран».' })));
+  return wrap;
+}
+const openShops = new Set(); // какие группы магазинов раскрыты — не сворачиваются при правке
+let installBtn = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installBtn = e; if (S.tab === 'more') render(); });
+
+// --- Панель снизу (sheet) ------------------------------------------------------------------------------------
+function sheet(title, content, hint) {
+  closeSheet(true);
+  const panel = el('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    el('div', { class: 'sheet-head' }, el('h2', { text: title }),
+      el('button', { type: 'button', class: 'round', 'aria-label': 'Закрыть', onclick: () => closeSheet() }, icon('close'))),
+    content, hint ? el('p', { class: 'fine', text: hint }) : null);
+  const back = el('div', { class: 'backdrop', onclick: (e) => { if (e.target === back) closeSheet(); } }, panel);
+  document.body.append(back);
+  document.body.classList.add('sheet-open');
+  history.pushState({ sheet: 1 }, '');
+  requestAnimationFrame(() => back.classList.add('show'));
+}
+function closeSheet(silent) {
+  const b = $('.backdrop');
+  if (!b) return;
+  b.remove();
+  document.body.classList.remove('sheet-open');
+  if (!silent && history.state && history.state.sheet) history.back();
+}
+window.addEventListener('popstate', () => { if ($('.backdrop')) closeSheet(true); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
+
+// --- Вход ---------------------------------------------------------------------------------------------------------
+function renderLogin(message) {
+  clearTimeout(pollTimer);
+  const token = el('input', { type: 'password', autocomplete: 'off', placeholder: 'github_pat_…', 'aria-label': 'Ключ доступа GitHub', spellcheck: 'false' });
+  const repo = el('input', { type: 'text', value: api.DEFAULT_REPO, 'aria-label': 'Репозиторий', spellcheck: 'false', autocapitalize: 'off' });
+  const msg = el('p', { class: 'login-msg' + (message ? ' bad' : ''), text: message || '' });
+  const btn = el('button', { type: 'submit', class: 'btn primary wide' }, 'Войти');
+  const form = el('form', { class: 'login-form', onsubmit: async (e) => {
+    e.preventDefault();
+    const a = { token: token.value.trim(), repo: repo.value.trim() || api.DEFAULT_REPO };
+    if (!a.token) { msg.textContent = 'Вставьте ключ.'; msg.className = 'login-msg bad'; return; }
+    btn.disabled = true; btn.textContent = 'Проверяю ключ…';
+    try {
+      await api.check(a);
+      api.setAuth(a);
+      boot();
+    } catch (err) {
+      msg.textContent = err.message; msg.className = 'login-msg bad';
+      btn.disabled = false; btn.textContent = 'Войти';
+    }
+  } },
+  el('label', { class: 'field' }, el('span', { text: 'Ключ доступа GitHub' }), token),
+  el('details', { class: 'repo' }, el('summary', { text: 'Репозиторий' }), repo),
+  btn, msg);
+  document.body.className = 'login';
+  document.body.replaceChildren(el('main', { class: 'login-wrap' },
+    el('div', { class: 'brand' }, el('div', { class: 'logo', 'aria-hidden': 'true' }, el('span', { text: '−%' })), el('h1', { text: 'ParserSS' })),
+    el('p', { class: 'lede', text: 'Выгодные б/у вещи с ss.com и цены нового — на телефоне.' }),
+    form,
+    el('details', { class: 'howto' }, el('summary', { text: 'Как получить ключ' }),
+      el('ol', {},
+        el('li', {}, el('a', { href: PAT_URL, target: '_blank', rel: 'noopener noreferrer', text: 'Откройте эту ссылку' }), ' и войдите в GitHub — права уже отмечены.'),
+        el('li', { text: 'В «Repository access» выберите «Only select repositories» и отметьте ParserSS.' }),
+        el('li', { text: 'Внизу нажмите «Generate token» и скопируйте ключ — он начинается с github_pat_.' }),
+        el('li', { text: 'Вставьте ключ сюда и нажмите «Войти». Ключ хранится только на этом телефоне.' }))),
+    el('p', { class: 'fine center', text: 'Данные остаются в закрытом репозитории ParserSS. Это приложение их только показывает.' })));
+}
+
+// --- Запуск ------------------------------------------------------------------------------------------------------
+function shell() {
+  document.body.className = '';
+  const nav = el('nav', { class: 'nav', 'aria-label': 'Разделы приложения' },
+    [['finds', 'Находки', 'tag'], ['sections', 'Разделы', 'list'], ['history', 'История', 'clock'], ['more', 'Ещё', 'more']].map(([t, name, ic]) =>
+      el('button', { type: 'button', 'data-tab': t, onclick: () => go(t) }, icon(ic), el('span', { text: name }))));
+  document.body.replaceChildren(
+    el('header', { class: 'appbar' },
+      el('div', { class: 'wordmark', onclick: () => go('finds') }, el('span', { class: 'logo sm', 'aria-hidden': 'true' }, el('span', { text: '−%' })), 'ParserSS'),
+      el('span', { class: 'status', id: 'status' }),
+      el('button', { type: 'button', class: 'round blue', id: 'sync', title: 'Обновить', 'aria-label': 'Обновить данные', onclick: () => { refresh(true); pollRuns(); } }, icon('refresh'))),
+    el('main', { id: 'screen' }),
+    el('div', { class: 'savebar', id: 'savebar', hidden: true },
+      el('p', { text: 'Есть несохранённые изменения' }),
+      el('button', { type: 'button', class: 'btn reset', onclick: () => { S.draft = null; render(); toast('Изменения отменены.'); } }, '↺ Сбросить'),
+      el('button', { type: 'button', class: 'btn primary', id: 'save', onclick: saveDraft }, 'Сохранить')),
+    nav,
+    el('div', { class: 'toast', id: 'toast', role: 'status', 'aria-live': 'polite' }));
+}
+function boot() {
+  if (!api.auth()) { renderLogin(); return; }
+  shell();
+  loadSnapshot();
+  S.tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'finds';
+  render();
+  refresh();
+  pollRuns();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && api.auth() && $('#screen')) { refresh(); pollRuns(); }
+});
+setInterval(() => { if (document.visibilityState === 'visible' && api.auth() && $('#screen') && !$('.backdrop')) refresh(); }, 60000);
+window.addEventListener('beforeunload', (e) => { if (dirty()) { e.preventDefault(); e.returnValue = ''; } });
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* без офлайна */ });
+boot();
