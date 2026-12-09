@@ -1,6 +1,6 @@
 // Офлайн и быстрый запуск: код приложения берётся из сети, а без сети — из кэша. Данные (GitHub API) не кэшируются здесь:
 // последний снимок данных приложение хранит само.
-const CACHE = 'parserss-app-1.0.0';
+const CACHE = 'parserss-app-1.0.1';
 const SHELL = ['./', 'index.html', 'app.css', 'js/app.js', 'js/api.js', 'js/model.js', 'manifest.webmanifest', 'icons/icon.svg',
   'icons/icon-192.png', 'fonts/onest-cyrillic.woff2', 'fonts/onest-latin.woff2', 'fonts/unbounded-cyrillic.woff2', 'fonts/unbounded-latin.woff2'];
 

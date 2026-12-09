@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.0.1';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -507,7 +507,7 @@ function normalizeSsLink(v) {
 }
 async function loadTree() {
   if (S.tree) return S.tree;
-  try { S.tree = await api.json('data/sscat.json', S.data.sha); } catch { S.tree = null; }
+  try { S.tree = M.decodeTree(await api.json('data/sscat.json', S.data.sha)); } catch { S.tree = null; }
   return S.tree;
 }
 

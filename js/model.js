@@ -184,3 +184,19 @@ export function sectionsValid(v) {
     && /^https:\/\/www\.ss\.com\/ru\/(?:[a-z0-9-]+\/)+$/.test(x.url) && (x.period === undefined || PERIOD_KEYS.includes(x.period))
     && (x.frequency === undefined || FREQ_KEYS.includes(x.frequency)) && (x.dailyAt === undefined || /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(x.dailyAt)));
 }
+
+// Дерево разделов ss.com (data/sscat.json) — как decode в parser/sscat-tree.js ParserSS. Версия 2 компактная:
+// { v: 2, p: [[имя в адресе, название], …], r: [день, подразделы] }, подраздел — номер пары или [номер, день, подразделы].
+// Разворачиваем в { nodes: { "/ru/…/": { c: [[имя, название], …] } } }; у раздела без записи глубже ничего нет.
+export function decodeTree(j) {
+  if (!j || typeof j !== 'object') return null;
+  if (j.v !== 2) return j.nodes ? j : null;
+  const nodes = {};
+  const pair = (k) => j.p[Array.isArray(k) ? k[0] : k];
+  const dec = (p, list) => {
+    nodes[p] = { c: list.map(pair) };
+    for (const k of list) if (Array.isArray(k)) dec(p + pair(k)[0] + '/', k[2]);
+  };
+  if (j.r) dec('/ru/', j.r[1]);
+  return { at: j.at, nodes };
+}
