@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -69,7 +69,7 @@ const S = {
   shown: 40,
   open: new Set(), // раскрытые карточки
   draft: null,     // правки разделов и магазинов до «Сохранить»: { sections, compare }
-  cloud: { runs: [], requestedAt: 0, wasActive: false },
+  cloud: { runs: [], requestedAt: 0, wasActive: false, job: null, want: null, finishedAt: 0, shown: 0, shownFor: null },
   error: '',
   tree: null,      // дерево разделов ss.com (data/sscat.json), грузится при «Добавить раздел»
 };
@@ -138,16 +138,17 @@ let pollTimer = null;
 async function pollRuns() {
   clearTimeout(pollTimer);
   if (!api.auth()) return;
-  if (document.visibilityState === 'visible') {
+  try { if (document.visibilityState === 'visible') {
     try { S.cloud.runs = await api.runs(); S.cloud.loadedAt = Date.now(); } catch { /* в следующий раз */ }
-    const active = !!cloudActive();
-    if (S.cloud.wasActive && !active) setTimeout(() => refresh(true), 2500); // парсинг закончился — забрать данные
+    const act = cloudActive(), active = !!act;
+    S.cloud.job = act && act.id ? await api.runJob(act.id).catch(() => null) : null; // шаги — для полоски
+    if (S.cloud.wasActive && !active) { S.cloud.finishedAt = Date.now(); setTimeout(() => refresh(true), 2500); setTimeout(() => { if (S.tab === 'sections') paintCloud(); }, 4200); } // парсинг закончился — забрать данные
     S.cloud.wasActive = active;
     paintHeader();
     if (S.tab === 'sections') paintCloud();
     catchUp();
-  }
-  pollTimer = setTimeout(pollRuns, cloudActive() ? 8000 : 60000);
+  } } catch (e) { console.error('ParserSS: опрос GitHub', e); } // следующий опрос — в любом случае
+  pollTimer = setTimeout(pollRuns, cloudActive() ? 4000 : 60000);
 }
 
 // Пропущенный парсинг по расписанию. Таймер GitHub ненадёжен (10.12.2026 за 20 часов сработал один раз, и парсинг
@@ -160,6 +161,7 @@ function catchUp() {
   const late = savedSections().filter((s) => M.due(s, M.lastRunAtFor(S.data.runs, s.url), ago));
   if (!late.length || Date.now() - Number(localStorage.getItem(CATCHUP) || 0) < 30 * 60e3) return;
   localStorage.setItem(CATCHUP, String(Date.now()));
+  S.cloud.want = { at: Date.now(), urls: late.map((s) => s.url) };
   api.dispatch([], 'schedule').then(() => {
     S.cloud.requestedAt = Date.now();
     S.cloud.wasActive = true;
@@ -174,6 +176,7 @@ function catchUp() {
 async function parseOnGithub(urls) {
   if (S.draft && dirty()) { toast('Сначала нажмите «Сохранить»: парсер берёт сохранённые разделы.', 'bad'); return; }
   try {
+    S.cloud.want = { at: Date.now(), urls: urls || [] };
     await api.dispatch(urls);
     S.cloud.requestedAt = Date.now();
     S.cloud.wasActive = true;
@@ -192,7 +195,8 @@ function paintHeader() {
   if (!st) return;
   const act = cloudActive();
   st.className = 'status' + (act ? ' busy' : S.error ? ' bad' : '');
-  st.textContent = act ? (act.status === 'in_progress' ? 'Парсит на GitHub…' : 'Запускаю парсинг…')
+  const pr = act ? cloudProg(act) : null;
+  st.textContent = pr ? 'Парсит на GitHub · ' + Math.floor(pr.shown * 100) + '%'
     : S.error ? 'Нет связи с GitHub'
     : S.data && S.data.checkedAt ? 'Обновлено в ' + M.hm(S.data.checkedAt) : '';
 }
@@ -222,7 +226,7 @@ function render() {
 }
 
 // --- Находки ------------------------------------------------------------------------------------------------------
-function savedSections() { return ((S.data.settings.search || {}).sections || []).filter((s) => s && s.url); }
+function savedSections() { return (((S.data && S.data.settings && S.data.settings.search) || {}).sections || []).filter((s) => s && s.url); }
 function screenFinds() {
   const d = S.data;
   const rows = M.buildRows(d.listings, d.appraisals, d.runs);
@@ -448,20 +452,62 @@ function screenSections() {
   queueMicrotask(paintCloud);
   return wrap;
 }
+// Полоска хода парсинга на GitHub. Этапы и их время — model.js (cloudProgress), время разделов — из прошлого парсинга.
+// Какие разделы парсятся: те, что запросил этот телефон; иначе — по расписанию те, кому пора, или все сохранённые.
+function cloudWorkMs(run) {
+  const runs = (S.data && S.data.runs) || [];
+  const created = Date.parse(run && run.createdAt) || Date.now();
+  let urls = S.cloud.want && Math.abs(created - S.cloud.want.at) < 10 * 60e3 ? S.cloud.want.urls : null;
+  if (!urls || !urls.length) {
+    const all = savedSections();
+    const due = run && (run.event === 'schedule' || /schedule/.test(run.title || '')) ? all.filter((s) => M.due(s, M.lastRunAtFor(runs, s.url), new Date(created))) : [];
+    urls = (due.length ? due : all).map((s) => s.url);
+  }
+  return urls.reduce((a, u) => a + M.sectionMs(runs, u), 0);
+}
+function cloudProg(act) {
+  const run = act.createdAt ? act : { createdAt: new Date(S.cloud.requestedAt || Date.now()).toISOString() };
+  const p = M.cloudProgress(run, act.id ? S.cloud.job : null, cloudWorkMs(act));
+  const key = act.id || 'starting';
+  if (S.cloud.shownFor !== key && !(S.cloud.shownFor === 'starting' && act.id)) S.cloud.shown = 0;
+  S.cloud.shownFor = key;
+  S.cloud.shown = Math.max(S.cloud.shown, p.done); // назад не идёт
+  return { ...p, shown: S.cloud.shown };
+}
+function paintProg() {
+  const act = cloudActive();
+  if (act) {
+    const st = $('#status');
+    const pr = cloudProg(act);
+    if (st) st.textContent = 'Парсит на GitHub · ' + Math.floor(pr.shown * 100) + '%';
+    const box = $('#cloudprog');
+    if (!box) return;
+    const left = pr.eta - Date.now();
+    box.querySelector('i').style.width = (pr.shown * 100).toFixed(1) + '%';
+    box.querySelector('.prog-txt').textContent = Math.floor(pr.shown * 100) + '% · ' + M.PHASE[pr.phase] + ' · '
+      + (left > 1500 ? 'закончится примерно в ' + M.hm(new Date(pr.eta).toISOString()) + ' (через ' + M.leftText(left) + ')' : 'вот-вот закончится');
+  } else {
+    const box = $('#cloudprog');
+    if (!box) return;
+    box.querySelector('i').style.width = '100%';
+    box.querySelector('.prog-txt').textContent = '100% · готово';
+  }
+}
+setInterval(paintProg, 250);
 function paintCloud() {
   const box = $('#cloud');
   if (!box) return;
   const act = cloudActive(), r = S.cloud.runs[0], last = lastRun();
-  const mins = (iso) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
-  const state = act
-    ? (act.status === 'in_progress' ? 'Парсит на GitHub' + (act.startedAt ? (mins(act.startedAt) < 1 ? ', только начал' : ', идёт ' + mins(act.startedAt) + ' мин') : '') + '…'
-      : act.status === 'starting' ? 'Запускаю парсинг на GitHub…' : 'Парсинг в очереди на GitHub…')
+  const fresh = !act && Date.now() - S.cloud.finishedAt < 4000; // только что закончил — 100 % «готово»
+  const state = act ? 'Парсинг на GitHub…'
+    : fresh ? 'Парсинг на GitHub закончен, забираю данные…'
     : last ? 'Последний парсинг ' + M.when(last.at) + ': найдено ' + (last.found ?? 0) + ', новых ' + (last.new ?? 0)
       + (last.gone ? ', снято ' + last.gone : '') + (last.ok === false ? '. С ошибкой.' : '.')
     : 'Парсинг ещё не запускался.';
   box.replaceChildren(...[
     el('button', { type: 'button', class: 'btn go big', disabled: !!act || !savedSections().length, onclick: () => parseOnGithub([]) }, icon('play'), act ? 'Парсит…' : 'Спарсить все'),
-    el('p', { class: 'cloud-state' + (act ? ' busy' : '') }, state),
+    el('p', { class: 'cloud-state' + (act || fresh ? ' busy' : '') }, state),
+    act || fresh ? el('div', { class: 'prog', id: 'cloudprog' }, el('div', { class: 'prog-bar' }, el('i')), el('span', { class: 'prog-txt' })) : null,
     r && r.status === 'completed' && r.conclusion && r.conclusion !== 'success' && r.conclusion !== 'cancelled'
       ? el('p', { class: 'cloud-err' }, 'Последний запуск на GitHub не удался. ', el('a', { href: safeHttps(r.url) || '#', target: '_blank', rel: 'noopener noreferrer', text: 'Подробности' }))
       : null].filter(Boolean));

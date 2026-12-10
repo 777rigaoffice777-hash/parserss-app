@@ -121,6 +121,37 @@ export function countsBySection(listings, appraisals) {
   return out;
 }
 
+// --- Ход парсинга на GitHub (полоска) --------------------------------------------------------------------------
+// Владелец, 10.12.2026: «полоска, которая показывает, сколько процентов загрузилось и когда парсинг закончится».
+// Ожидаемое время раздела — как sectionMs в parser/run.js: из его прошлого парсинга, иначе по 1,5 с на страницу.
+export function sectionMs(runs, url) {
+  for (let i = (runs || []).length - 1; i >= 0; i--) {
+    const s = (runs[i].sections || []).find((x) => x.url === url);
+    if (!s) continue;
+    if (s.ms) return s.ms;
+    if (runs[i].sections.length === 1 && runs[i].ms) return runs[i].ms;
+    return (s.pages || 1) * 1500;
+  }
+  return 10000;
+}
+// Этапы запуска на GitHub (замерено 10.12.2026): ждать свободный сервер ~8 с, подготовка ~2 с, шаг «Парсинг» —
+// запуск и git ~4 с плюс разделы, после — ~3 с, пока приложение заберёт данные. Доля — по времени:
+// прошло / (прошло + осталось), поэтому проценты и «закончится в …» согласованы.
+const GH = { queue: 8000, setup: 2000, git: 4000, tail: 3000 };
+export const PHASE = { queue: 'ждёт свободный сервер GitHub', setup: 'GitHub готовит сервер', parse: 'парсит ss.com', save: 'сохраняет результаты' };
+export function cloudProgress(run, job, workMs, now = Date.now()) {
+  const created = Date.parse(run && run.createdAt) || now;
+  const step = job && (job.steps || []).find((s) => s.name === 'Парсинг');
+  let phase, eta;
+  if (step && step.completedAt) { phase = 'save'; eta = Date.parse(step.completedAt) + GH.tail; }
+  else if (step && step.startedAt) { phase = 'parse'; eta = Date.parse(step.startedAt) + GH.git + workMs + GH.tail; }
+  else if (job && job.status === 'in_progress' && job.startedAt) { phase = 'setup'; eta = Date.parse(job.startedAt) + GH.setup + GH.git + workMs + GH.tail; }
+  else { phase = 'queue'; eta = Math.max(created + GH.queue, now) + GH.setup + GH.git + workMs + GH.tail; }
+  const left = Math.max(0, eta - now), spent = Math.max(0, now - created);
+  return { phase, eta, done: Math.min(0.99, spent / Math.max(1, spent + left)) };
+}
+export const leftText = (ms) => { const s = Math.max(1, Math.round(ms / 1000)); return s < 60 ? s + ' с' : Math.floor(s / 60) + ' мин' + (s % 60 ? ' ' + (s % 60) + ' с' : ''); };
+
 // --- Расписание (как parser/run.js) ---------------------------------------------------------------------------
 // Время парсинга — списком часов, всегда 24 часа: поле type=time на телефоне с английским языком показывает AM/PM
 // (владелец, 10.12.2026: «убери эти PM, AM… 24 часа в сутки у нас»). Время не по целому часу остаётся в списке.

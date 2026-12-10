@@ -96,6 +96,15 @@ export async function dispatch(sections, trigger = 'phone') {
   if (!r.ok) throw new ApiError('http', 'GitHub не запустил парсинг: ответ ' + r.status + '.', r.status);
 }
 
+// Задание запуска на GitHub: его шаги с временем начала и конца — для полоски хода парсинга.
+export async function runJob(id) {
+  const r = await gh(repoPath() + '/actions/runs/' + id + '/jobs', { cache: 'no-store' });
+  if (!r.ok) return null;
+  const j = ((await r.json()).jobs || [])[0];
+  return j ? { status: j.status, startedAt: j.started_at,
+    steps: (j.steps || []).map((s) => ({ name: s.name, status: s.status, startedAt: s.started_at, completedAt: s.completed_at })) } : null;
+}
+
 // Последние запуски парсера на GitHub.
 export async function runs() {
   const r = await gh(repoPath() + '/actions/workflows/' + WORKFLOW + '/runs?per_page=5', { cache: 'no-store' });
