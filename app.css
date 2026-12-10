@@ -166,6 +166,7 @@ a { color: var(--blue); }
 .btn.small { padding: 7px 12px; font-size: 13.5px; border-radius: 11px; }
 .btn.wide { width: 100%; }
 .btn.go { background: linear-gradient(180deg, #2fc77b, #1a9a5a); color: #fff; box-shadow: 0 6px 18px rgba(34, 178, 107, .35); }
+.btn.blue { background: linear-gradient(180deg, #5a9dff, #2f74e6); color: #fff; box-shadow: 0 6px 18px rgba(61, 139, 255, .35); }
 .btn.go.big { width: 100%; padding: 15px; font-size: 16.5px; border-radius: 16px; font-family: var(--display); font-weight: 700; letter-spacing: -.01em; }
 .btn.danger { background: transparent; color: var(--red); border: 1px solid rgba(255, 93, 98, .5); }
 .btn.reset { background: transparent; color: var(--amber); border: 1.5px solid var(--amber); }
@@ -196,7 +197,7 @@ a { color: var(--blue); }
 .form { display: grid; gap: 12px; }
 .field { display: grid; gap: 5px; }
 .field > span { font-size: 12.5px; color: var(--mute); }
-select, input[type=text], input[type=url], input[type=password], input[type=time] {
+select, input[type=text], input[type=url], input[type=password] {
   width: 100%; min-width: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--deep); color: var(--ink); font-size: 15px; }
 select { appearance: none; padding-right: 34px; background-image: linear-gradient(45deg, transparent 50%, var(--mute) 50%), linear-gradient(135deg, var(--mute) 50%, transparent 50%);
   background-position: calc(100% - 17px) 55%, calc(100% - 12px) 55%; background-size: 5px 5px; background-repeat: no-repeat; }

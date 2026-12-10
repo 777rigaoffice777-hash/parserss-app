@@ -89,9 +89,9 @@ export async function writeFile(path, text, sha, message) {
 }
 
 // Парсинг на серверах GitHub: sections — ссылки разделов (пусто — все сохранённые).
-export async function dispatch(sections) {
+export async function dispatch(sections, trigger = 'phone') {
   const r = await gh(repoPath() + '/actions/workflows/' + WORKFLOW + '/dispatches', { method: 'POST',
-    body: { ref: 'main', inputs: { sections: (sections || []).join(' '), trigger: 'phone' } } });
+    body: { ref: 'main', inputs: { sections: (sections || []).join(' '), trigger } } });
   if (r.status === 403 || r.status === 404) throw new ApiError('perm', 'У ключа нет права запускать парсинг: при создании ключа нужно «Actions: Read and write».', r.status);
   if (!r.ok) throw new ApiError('http', 'GitHub не запустил парсинг: ответ ' + r.status + '.', r.status);
 }

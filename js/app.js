@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.1.0';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -90,14 +90,16 @@ function refresh(force) {
     $('#sync').classList.add('spin');
     try {
       const sha = await api.headSha();
-      if (!force && S.data && S.data.sha === sha) { S.data.checkedAt = Date.now(); S.error = ''; paintHeader(); return; }
+      if (!force && S.data && S.data.sha === sha) { S.data.checkedAt = Date.now(); S.error = ''; paintHeader(); catchUp(); return; }
       const files = ['data/listings.json', 'data/appraisals.json', 'data/runs.json', 'config/settings.json', 'config/settings.schema.json', 'parser/version.json'];
       const [listings, appraisals, runs, settings, schema, version] = await Promise.all(files.map((p) => api.json(p, sha)));
       S.data = { sha, listings: listings || {}, appraisals: appraisals || {}, runs: Array.isArray(runs) ? runs : [],
         settings: settings || {}, schema: schema || { properties: {} }, version, checkedAt: Date.now() };
       S.error = '';
       saveSnapshot();
+      if (newerOnPc()) return;
       render();
+      catchUp(); // данные и запуски на GitHub свежие — пропущенное расписание запускаем сразу, не через минуту
     } catch (e) {
       fail(e);
     } finally {
@@ -106,6 +108,16 @@ function refresh(force) {
     }
   })();
   return refreshing;
+}
+// Версия одна на парсер, компьютер и телефон (tools/version.cjs в ParserSS). У парсера новее — значит, вышло и новое
+// приложение: перезагружаемся за ним один раз за сеанс (если GitHub Pages ещё не успел его выложить — в «Ещё» будет видно).
+function newerOnPc() {
+  const v = S.data && S.data.version && S.data.version.version;
+  if (!v || M.cmpVer(v, APP_VERSION) <= 0 || sessionStorage.getItem('parserss.reloadFor') === v) return false;
+  sessionStorage.setItem('parserss.reloadFor', v);
+  const reg = navigator.serviceWorker ? navigator.serviceWorker.getRegistration() : Promise.resolve(null);
+  reg.then((r) => r && r.update()).catch(() => {}).finally(() => location.reload());
+  return true;
 }
 function fail(e) {
   if (e && e.kind === 'auth') { api.clearAuth(); renderLogin(e.message); return; }
@@ -127,14 +139,36 @@ async function pollRuns() {
   clearTimeout(pollTimer);
   if (!api.auth()) return;
   if (document.visibilityState === 'visible') {
-    try { S.cloud.runs = await api.runs(); } catch { /* в следующий раз */ }
+    try { S.cloud.runs = await api.runs(); S.cloud.loadedAt = Date.now(); } catch { /* в следующий раз */ }
     const active = !!cloudActive();
     if (S.cloud.wasActive && !active) setTimeout(() => refresh(true), 2500); // парсинг закончился — забрать данные
     S.cloud.wasActive = active;
     paintHeader();
     if (S.tab === 'sections') paintCloud();
+    catchUp();
   }
   pollTimer = setTimeout(pollRuns, cloudActive() ? 8000 : 60000);
+}
+
+// Пропущенный парсинг по расписанию. Таймер GitHub ненадёжен (10.12.2026 за 20 часов сработал один раз, и парсинг
+// в 12:00 пропал), поэтому приложение, увидев раздел, которому пора уже больше 15 минут, само запускает на GitHub
+// парсинг «по расписанию» — GitHub спарсит те разделы, которым пора. Не чаще раза в 30 минут, только по свежим данным.
+const CATCHUP = 'parserss.catchup';
+function catchUp() {
+  if (!S.data || !S.data.runs || Date.now() - (S.data.checkedAt || 0) > 120e3 || Date.now() - (S.cloud.loadedAt || 0) > 120e3 || cloudActive()) return;
+  const ago = new Date(Date.now() - 15 * 60e3);
+  const late = savedSections().filter((s) => M.due(s, M.lastRunAtFor(S.data.runs, s.url), ago));
+  if (!late.length || Date.now() - Number(localStorage.getItem(CATCHUP) || 0) < 30 * 60e3) return;
+  localStorage.setItem(CATCHUP, String(Date.now()));
+  api.dispatch([], 'schedule').then(() => {
+    S.cloud.requestedAt = Date.now();
+    S.cloud.wasActive = true;
+    toast('По расписанию пора было парсить: ' + late.map((s) => String(s.title || '').split(' › ').pop()).join(', ') + '. Запускаю на GitHub.');
+    paintHeader();
+    if (S.tab === 'sections') paintCloud();
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(pollRuns, 5000);
+  }).catch(() => { /* попробуем при следующей проверке */ });
 }
 
 async function parseOnGithub(urls) {
@@ -400,7 +434,7 @@ function screenSections() {
         el('label', { class: 'field freq' + (M.AT_FREQS.includes(freq) ? '' : ' solo') }, el('span', { text: 'Парсить' }),
           el('select', { onchange: (e) => upd('frequency', e.target.value) }, M.FREQS.map(([k, t]) => el('option', { value: k, text: t, selected: k === freq })))),
         M.AT_FREQS.includes(freq) ? el('label', { class: 'field at' }, el('span', { text: 'в' }),
-          el('input', { type: 'time', value: s.dailyAt || '12:00', onchange: (e) => upd('dailyAt', e.target.value || '12:00') })) : null),
+          el('select', { onchange: (e) => upd('dailyAt', e.target.value) }, M.hourOptions(s.dailyAt || '12:00').map((h) => el('option', { value: h, text: h, selected: h === (s.dailyAt || '12:00') })))) : null),
       el('p', { class: 'sec-info' },
         el('span', { text: !saved.has(s.url) ? 'новый — спарсится сразу после «Сохранить»'
           : last ? 'парсился ' + M.ago(last.at) + (last.period ? ' ' + M.periodName(last.period) : '') + ', ' + (last.found ?? 0) + ' объявл.' : 'ещё не парсился' }),
@@ -596,9 +630,12 @@ function screenMore() {
     wrap.append(el('div', { class: 'block' }, el('h2', { text: sc.title || 'Где сравниваем цены нового' }), sc.description ? el('p', { class: 'fine', text: sc.description }) : null, groups));
   }
   const v = S.data.version;
-  wrap.append(el('div', { class: 'block' }, el('h2', { text: 'Версия' }),
-    v ? el('p', {}, el('b', { text: 'Парсер ' + v.version }), ' от ' + M.when(v.date) + '. ' + (v.changes || '')) : null,
-    el('p', { class: 'fine', text: 'Приложение ' + APP_VERSION + '. Данные проверены ' + (S.data.checkedAt ? M.when(S.data.checkedAt) : '—') + '.' })));
+  const same = v && v.version === APP_VERSION;
+  wrap.append(el('div', { class: 'block' }, el('h2', { text: 'Версия ' + APP_VERSION }),
+    v ? el('p', {}, same ? 'Та же, что у парсера на компьютере. ' : el('b', { text: 'На компьютере версия ' + v.version + ', здесь ' + APP_VERSION + '. ' }),
+      'От ' + M.when(v.date) + '. ' + (v.changes || '')) : null,
+    v && !same ? el('button', { type: 'button', class: 'btn blue', onclick: () => { sessionStorage.removeItem('parserss.reloadFor'); location.reload(); } }, 'Обновить приложение') : null,
+    el('p', { class: 'fine', text: 'Данные проверены ' + (S.data.checkedAt ? M.when(S.data.checkedAt) : '—') + '.' })));
   const a = api.auth();
   wrap.append(el('div', { class: 'block' }, el('h2', { text: 'Ключ доступа' }),
     el('p', { class: 'fine', text: 'Ключ хранится только на этом телефоне и открывает репозиторий ' + (a ? a.repo : '') + '. Потеряли телефон — удалите ключ на github.com в Settings → Developer settings → Personal access tokens.' }),

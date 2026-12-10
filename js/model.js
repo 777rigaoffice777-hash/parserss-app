@@ -122,6 +122,19 @@ export function countsBySection(listings, appraisals) {
 }
 
 // --- Расписание (как parser/run.js) ---------------------------------------------------------------------------
+// Время парсинга — списком часов, всегда 24 часа: поле type=time на телефоне с английским языком показывает AM/PM
+// (владелец, 10.12.2026: «убери эти PM, AM… 24 часа в сутки у нас»). Время не по целому часу остаётся в списке.
+export function hourOptions(v) {
+  const hours = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0') + ':00');
+  if (/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(v || '') && !hours.includes(v)) { hours.push(v); hours.sort(); }
+  return hours;
+}
+// Сравнение версий «1.2.0»: >0 — a новее.
+export function cmpVer(a, b) {
+  const x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+  return 0;
+}
 export function due(sec, lastAt, now = new Date()) {
   const f = (sec && sec.frequency) || '24h';
   if (f === 'manual') return false;
