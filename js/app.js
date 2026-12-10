@@ -4,11 +4,11 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
-  + '&target_name=777rigaoffice777-hash&expires_in=366&contents=write&actions=write';
+  + '&target_name=777rigaoffice777-hash&expires_in=364&contents=write&actions=write'; // больше 365 дней GitHub молча меняет на 30
 
 // --- Мелочи ----------------------------------------------------------------------------------------------------
 const $ = (s, r = document) => r.querySelector(s);
@@ -460,7 +460,7 @@ function cloudWorkMs(run) {
   let urls = S.cloud.want && Math.abs(created - S.cloud.want.at) < 10 * 60e3 ? S.cloud.want.urls : null;
   if (!urls || !urls.length) {
     const all = savedSections();
-    const due = run && (run.event === 'schedule' || /schedule/.test(run.title || '')) ? all.filter((s) => M.due(s, M.lastRunAtFor(runs, s.url), new Date(created))) : [];
+    const due = run && (run.event === 'schedule' || /schedule|расписани/i.test(run.title || '')) ? all.filter((s) => M.due(s, M.lastRunAtFor(runs, s.url), new Date(created))) : [];
     urls = (due.length ? due : all).map((s) => s.url);
   }
   return urls.reduce((a, u) => a + M.sectionMs(runs, u), 0);
@@ -721,13 +721,13 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet
 // --- Вход ---------------------------------------------------------------------------------------------------------
 function renderLogin(message) {
   clearTimeout(pollTimer);
-  const token = el('input', { type: 'password', autocomplete: 'off', placeholder: 'github_pat_…', 'aria-label': 'Ключ доступа GitHub', spellcheck: 'false' });
+  const token = el('input', { type: 'password', autocomplete: 'off', placeholder: 'ключ github_pat_… или ссылка-ключ', 'aria-label': 'Ключ доступа GitHub', spellcheck: 'false' });
   const repo = el('input', { type: 'text', value: api.DEFAULT_REPO, 'aria-label': 'Репозиторий', spellcheck: 'false', autocapitalize: 'off' });
   const msg = el('p', { class: 'login-msg' + (message ? ' bad' : ''), text: message || '' });
   const btn = el('button', { type: 'submit', class: 'btn primary wide' }, 'Войти');
   const form = el('form', { class: 'login-form', onsubmit: async (e) => {
     e.preventDefault();
-    const a = { token: token.value.trim(), repo: repo.value.trim() || api.DEFAULT_REPO };
+    const a = { token: (token.value.match(PAT_RE) || [token.value.trim()])[0], repo: repo.value.trim() || api.DEFAULT_REPO }; // ключ или ссылка-ключ
     if (!a.token) { msg.textContent = 'Вставьте ключ.'; msg.className = 'login-msg bad'; return; }
     btn.disabled = true; btn.textContent = 'Проверяю ключ…';
     try {
@@ -775,6 +775,16 @@ function shell() {
     nav,
     el('div', { class: 'toast', id: 'toast', role: 'status', 'aria-live': 'polite' }));
 }
+// Вход по ссылке-ключу (владелец, 10.12.2026: «почему ссылка не может являться уже ключом, чтобы я смог скачать это
+// приложение себе?»): …/parserss-app/#k=github_pat_… Часть адреса после # не уходит на сервер GitHub Pages — остаётся
+// в телефоне. Ключ запоминаем и сразу убираем из адреса; не подошёл — экран входа скажет об этом при первой загрузке.
+const PAT_RE = /github_pat_[A-Za-z0-9_]{20,}/;
+function keyFromLink() {
+  const m = /^#k=(github_pat_[A-Za-z0-9_]{20,})$/.exec(location.hash);
+  if (!m) return;
+  api.setAuth({ token: m[1], repo: api.DEFAULT_REPO });
+  history.replaceState(null, '', location.pathname + location.search + '#finds');
+}
 function boot() {
   if (!api.auth()) { renderLogin(); return; }
   shell();
@@ -791,4 +801,5 @@ setInterval(() => { if (document.visibilityState === 'visible' && api.auth() && 
 window.addEventListener('beforeunload', (e) => { if (dirty()) { e.preventDefault(); e.returnValue = ''; } });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* без офлайна */ });
+keyFromLink();
 boot();
