@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.3.2';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -677,8 +677,8 @@ function screenMore() {
   }
   const v = S.data.version;
   const same = v && v.version === APP_VERSION;
-  wrap.append(el('div', { class: 'block' }, el('h2', { text: 'Версия ' + APP_VERSION }),
-    v ? el('p', {}, same ? 'Та же, что у парсера на компьютере. ' : el('b', { text: 'На компьютере версия ' + v.version + ', здесь ' + APP_VERSION + '. ' }),
+  wrap.append(el('div', { class: 'block' }, el('h2', { text: 'v' + APP_VERSION }),
+    v ? el('p', {}, same ? 'Та же, что у парсера на компьютере. ' : el('b', { text: 'На компьютере v' + v.version + ', здесь v' + APP_VERSION + '. ' }),
       'От ' + M.when(v.date) + '. ' + (v.changes || '')) : null,
     v && !same ? el('button', { type: 'button', class: 'btn blue', onclick: () => { sessionStorage.removeItem('parserss.reloadFor'); location.reload(); } }, 'Обновить приложение') : null,
     el('p', { class: 'fine', text: 'Данные проверены ' + (S.data.checkedAt ? M.when(S.data.checkedAt) : '—') + '.' })));
@@ -764,7 +764,7 @@ function shell() {
       el('button', { type: 'button', 'data-tab': t, onclick: () => go(t) }, icon(ic), el('span', { text: name }))));
   document.body.replaceChildren(
     el('header', { class: 'appbar' },
-      el('div', { class: 'wordmark', onclick: () => go('finds') }, el('img', { class: 'logo sm', src: 'icons/icon-192-v2.png', alt: '', 'aria-hidden': 'true' }), 'ParserSS'),
+      el('div', { class: 'wordmark', onclick: () => go('finds') }, el('img', { class: 'logo sm', src: 'icons/icon-192-v2.png', alt: '', 'aria-hidden': 'true' }), 'ParserSS', el('span', { class: 'ver', text: 'v' + APP_VERSION })), // номер всегда виден (владелец, 10.12.2026)
       el('span', { class: 'status', id: 'status' }),
       el('button', { type: 'button', class: 'round blue', id: 'sync', title: 'Обновить', 'aria-label': 'Обновить данные', onclick: () => { refresh(true); pollRuns(); } }, icon('refresh'))),
     el('main', { id: 'screen' }),
