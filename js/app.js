@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -744,7 +744,7 @@ function renderLogin(message) {
   btn, msg);
   document.body.className = 'login';
   document.body.replaceChildren(el('main', { class: 'login-wrap' },
-    el('div', { class: 'brand' }, el('div', { class: 'logo', 'aria-hidden': 'true' }, el('span', { text: '−%' })), el('h1', { text: 'ParserSS' })),
+    el('div', { class: 'brand' }, el('img', { class: 'logo', src: 'icons/icon-192-v2.png', alt: '', 'aria-hidden': 'true' }), el('h1', { text: 'ParserSS' })),
     el('p', { class: 'lede', text: 'Выгодные б/у вещи с ss.com и цены нового — на телефоне.' }),
     form,
     el('details', { class: 'howto' }, el('summary', { text: 'Как получить ключ' }),
@@ -764,7 +764,7 @@ function shell() {
       el('button', { type: 'button', 'data-tab': t, onclick: () => go(t) }, icon(ic), el('span', { text: name }))));
   document.body.replaceChildren(
     el('header', { class: 'appbar' },
-      el('div', { class: 'wordmark', onclick: () => go('finds') }, el('span', { class: 'logo sm', 'aria-hidden': 'true' }, el('span', { text: '−%' })), 'ParserSS'),
+      el('div', { class: 'wordmark', onclick: () => go('finds') }, el('img', { class: 'logo sm', src: 'icons/icon-192-v2.png', alt: '', 'aria-hidden': 'true' }), 'ParserSS'),
       el('span', { class: 'status', id: 'status' }),
       el('button', { type: 'button', class: 'round blue', id: 'sync', title: 'Обновить', 'aria-label': 'Обновить данные', onclick: () => { refresh(true); pollRuns(); } }, icon('refresh'))),
     el('main', { id: 'screen' }),

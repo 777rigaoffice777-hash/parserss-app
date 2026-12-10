@@ -56,9 +56,9 @@ a { color: var(--blue); }
   background: linear-gradient(var(--night) 60%, rgba(13, 19, 38, 0));
 }
 .wordmark { display: flex; align-items: center; gap: 9px; font: 700 18px/1 var(--display); letter-spacing: -.01em; cursor: pointer; }
-.logo { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 16px; background: var(--sticker); color: var(--sticker-ink);
-  font: 800 19px/1 var(--display); transform: rotate(-7deg); box-shadow: 0 6px 20px rgba(255, 210, 63, .25); }
-.logo.sm { width: 30px; height: 30px; border-radius: 9px; font-size: 11px; box-shadow: none; }
+/* Логотип — та же объёмная иконка, что на экране телефона (icons/icon-*-v2: объёмный ценник, нарисован кодом в SVG) */
+.logo { display: block; width: 54px; height: 54px; border-radius: 16px; box-shadow: 0 6px 20px rgba(255, 176, 0, .22); }
+.logo.sm { width: 30px; height: 30px; border-radius: 9px; box-shadow: none; }
 .status { margin-left: auto; font-size: 12.5px; color: var(--mute); text-align: right; }
 .status.busy { color: var(--sticker); }
 .status.bad { color: var(--red); }

@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#0d1326"/>
-  <g transform="rotate(-12 256 256)">
-    <path d="M150 150h230a24 24 0 0 1 24 24v164a24 24 0 0 1-24 24H150l-62-106z" fill="#ffd23f"/>
-    <circle cx="140" cy="256" r="15" fill="#0d1326"/>
-    <text x="286" y="296" text-anchor="middle" font-family="Unbounded, Arial Black, sans-serif" font-weight="800" font-size="104" fill="#261d00">−%</text>
-  </g>
-</svg>
