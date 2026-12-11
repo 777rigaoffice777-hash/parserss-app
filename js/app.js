@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -93,10 +93,10 @@ function refresh(force) {
     try {
       const sha = await api.headSha();
       if (!force && S.data && S.data.sha === sha) { S.data.checkedAt = Date.now(); S.error = ''; paintHeader(); catchUp(); return; }
-      const files = ['data/listings.json', 'data/appraisals.json', 'data/runs.json', 'config/settings.json', 'config/settings.schema.json', 'parser/version.json'];
-      const [listings, appraisals, runs, settings, schema, version] = await Promise.all(files.map((p) => api.json(p, sha)));
+      const files = ['data/listings.json', 'data/appraisals.json', 'data/runs.json', 'config/settings.json', 'config/settings.schema.json', 'parser/version.json', 'data/appraise-status.json'];
+      const [listings, appraisals, runs, settings, schema, version, appraiseStatus] = await Promise.all(files.map((p) => api.json(p, sha)));
       S.data = { sha, listings: listings || {}, appraisals: appraisals || {}, runs: Array.isArray(runs) ? runs : [],
-        settings: settings || {}, schema: schema || { properties: {} }, version, checkedAt: Date.now() };
+        settings: settings || {}, schema: schema || { properties: {} }, version, appraiseStatus, checkedAt: Date.now() };
       S.error = '';
       saveSnapshot();
       if (!api.isLocal() && newerOnPc()) return;
@@ -273,7 +273,7 @@ function screenFinds() {
     .filter(([u]) => rows.some((x) => x.section === u));
   if (S.f.sec && !secs.some(([u]) => u === S.f.sec)) S.f.sec = '';
   const wrap = el('section', { class: 'screen finds' });
-  const head = el('header', { class: 'screen-head' }, el('h1', {}, 'Находки', el('span', { class: 'h-count', id: 'f-count' })), el('p', { class: 'lede', id: 'f-lede' }), el('p', { class: 'parsed', id: 'f-parsed' }));
+  const head = el('header', { class: 'screen-head' }, el('h1', {}, 'Находки', el('span', { class: 'h-count', id: 'f-count' })), el('p', { class: 'lede', id: 'f-lede' }), el('p', { class: 'parsed', id: 'f-parsed' }), el('div', { class: 'appraise', id: 'appraise', hidden: true }));
   wrap.append(head);
   if (secs.length > 1) {
     wrap.append(el('div', { class: 'chips', role: 'tablist' },
@@ -313,6 +313,7 @@ function paintFinds() {
     const r = last[u], name = M.short((savedSections().find((s) => s.url === u) || {}).title || (inSec.find((x) => x.section === u) || {}).sectionTitle || u);
     return (urls.length > 1 ? name + ': ' : '') + (r ? 'спарсено ' + M.when(r.at) + ', ' + (M.periodName(r.period) || 'период не записан') : 'ещё не парсился');
   }).join('. ');
+  paintAppraise();
   $('#f-sort span').textContent = sortName(key) + (dir < 0 ? ' ↓' : ' ↑');
   const nf = (S.f.city ? 1 : 0) + Object.values(S.f.cols).filter(Boolean).length;
   $('#f-filt span').textContent = nf ? 'Фильтры: ' + nf : 'Фильтры';
@@ -326,6 +327,44 @@ function paintFinds() {
   $('#f-more').hidden = list.length <= S.shown;
   $('#f-more').textContent = 'Показать ещё (' + (list.length - Math.min(S.shown, list.length)) + ')';
 }
+
+// Полоска оценки цен нового — над находками, и на компьютере, и на телефоне. Блок перестраивается, только когда
+// сменилось состояние; доля и «закончится в …» обновляются раз в секунду.
+function paintAppraise() {
+  const box = $('#appraise');
+  if (!box || !S.data) return;
+  const live = M.buildRows(S.data.listings, S.data.appraisals, S.data.runs).filter((x) => !x.gone);
+  const pending = live.filter((x) => !x.a).length;
+  const st = S.data.appraiseStatus, p = M.appraiseProgress(st);
+  const recentEnd = st && !st.running && st.finishedAt && Date.now() - Date.parse(st.finishedAt) < 6 * 3600e3;
+  const mode = p ? 'run' : pending ? 'wait' : recentEnd ? 'done' : '';
+  const key = [mode, pending, p && p.done, p && p.total, p && p.current && p.current.id, st && st.finishedAt].join('|');
+  if (box.dataset.key === key) { paintAppraiseBar(); return; }
+  box.dataset.key = key;
+  box.hidden = !mode;
+  if (mode === 'run') {
+    const c = p.current;
+    box.replaceChildren(
+      el('p', { class: 'appraise-title' }, el('b', { text: 'Оценка цен нового: ' + p.done + ' из ' + p.total }),
+        c ? el('span', { text: ' · сейчас: ' + (c.section ? c.section + ' — ' : '') + String(c.title || c.id).slice(0, 60) }) : null),
+      el('div', { class: 'prog-bar' }, el('i')), el('span', { class: 'prog-txt' }));
+    paintAppraiseBar();
+  } else if (mode === 'wait') {
+    box.replaceChildren(el('p', { class: 'appraise-title' }, el('b', { text: 'Ждут оценки: ' + pending + '.' }),
+      el('span', { text: st && st.running ? ' Оценщик давно не отвечает — похоже, прервался; оценки появятся, когда его запустят снова.' : ' Оценщик сейчас не работает — оценки появятся, когда его запустят.' })));
+  } else if (mode === 'done') {
+    box.replaceChildren(el('p', { class: 'appraise-title' }, el('b', { text: 'Все объявления оценены' }), el('span', { text: ' — ' + M.when(st.finishedAt) + '.' })));
+  }
+}
+function paintAppraiseBar() {
+  const box = $('#appraise');
+  const p = S.data && M.appraiseProgress(S.data.appraiseStatus);
+  if (!box || !p || !box.querySelector('.prog-txt')) return;
+  const left = p.eta - Date.now();
+  box.querySelector('i').style.width = (p.frac * 100).toFixed(1) + '%';
+  box.querySelector('.prog-txt').textContent = Math.floor(p.frac * 100) + '% · закончится примерно в ' + M.hm(new Date(p.eta).toISOString()) + ' (через ' + M.leftText(left) + ')';
+}
+setInterval(() => { if (S.tab === 'finds') paintAppraise(); }, 1000);
 
 function findCard(x, n, cols) {
   const a = x.a;

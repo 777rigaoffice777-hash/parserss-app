@@ -150,7 +150,28 @@ export function cloudProgress(run, job, workMs, now = Date.now()) {
   const left = Math.max(0, eta - now), spent = Math.max(0, now - created);
   return { phase, eta, done: Math.min(0.99, spent / Math.max(1, spent + left)) };
 }
-export const leftText = (ms) => { const s = Math.max(1, Math.round(ms / 1000)); return s < 60 ? s + ' с' : Math.floor(s / 60) + ' мин' + (s % 60 ? ' ' + (s % 60) + ' с' : ''); };
+export const leftText = (ms) => {
+  const s = Math.max(1, Math.round(ms / 1000));
+  if (s >= 3600) { const m = Math.round(s / 60); return Math.floor(m / 60) + ' ч' + (m % 60 ? ' ' + (m % 60) + ' мин' : ''); }
+  return s < 60 ? s + ' с' : Math.floor(s / 60) + ' мин' + (s % 60 && s < 600 ? ' ' + (s % 60) + ' с' : '');
+};
+
+// Ход оценки цен нового (владелец, 11.12.2026: «хочу видеть, как долго его ждать… когда подгрузятся все цены нового
+// товара и оценки»). Оценщик (сессия 1.Appraiser) после каждого объявления пишет data/appraise-status.json:
+// { running, startedAt, updatedAt, total, done, current: { id, title, section }, finishedAt }.
+// Не идёт или не обновлялся 30 минут (оценщик прервался) — null. Время на объявление — среднее по уже оценённым
+// в этом заходе, до первого — 4 минуты; между записями полоска движется сама, но не дальше следующего объявления.
+export const APPRAISE_STALE = 30 * 60e3;
+export function appraiseProgress(st, now = Date.now()) {
+  if (!st || !st.running || !(st.total > 0)) return null;
+  const start = Date.parse(st.startedAt), upd = Date.parse(st.updatedAt || st.startedAt);
+  if (!(now - upd < APPRAISE_STALE)) return null;
+  const done = Math.min(st.done || 0, st.total);
+  const per = done > 0 && upd > start ? (upd - start) / done : 4 * 60e3;
+  const eta = Math.max(upd + (st.total - done) * per, now + 30e3);
+  const frac = Math.min(0.99, (done + Math.min(0.9, Math.max(0, now - upd) / per)) / st.total);
+  return { done, total: st.total, current: st.current || null, eta, frac };
+}
 
 // --- Расписание (как parser/run.js) ---------------------------------------------------------------------------
 // Время парсинга — списком часов, всегда 24 часа: поле type=time на телефоне с английским языком показывает AM/PM

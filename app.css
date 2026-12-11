@@ -180,6 +180,12 @@ a { color: var(--blue); }
 .cloud-state { margin: 10px 2px 0; font-size: 13.5px; color: var(--ink); opacity: .88; }
 .cloud-state.busy { color: var(--sticker); opacity: 1; }
 .cloud-err { margin: 6px 2px 0; font-size: 13px; color: var(--red); }
+/* Полоска оценки цен нового — над находками (оранжевая: не путать с зелёным парсингом) */
+.appraise { margin: 12px 0 2px; padding: 12px 14px; border-radius: 16px; background: rgba(255, 159, 28, .08); border: 1px solid rgba(255, 159, 28, .25); }
+.appraise-title { margin: 0; font-size: 13.5px; color: var(--ink); }
+.appraise-title span { color: var(--mute); }
+.appraise .prog-bar { margin-top: 10px; }
+.appraise .prog-bar i { background: linear-gradient(90deg, #ff9f1c, #ffd23f); }
 /* Полоска хода парсинга: зелёная, как «Спарсить» */
 .prog { margin: 10px 2px 0; }
 .prog-bar { height: 10px; border-radius: 6px; background: rgba(255, 255, 255, .1); overflow: hidden; }
