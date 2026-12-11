@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.4.2';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -351,7 +351,7 @@ function paintAppraise() {
     paintAppraiseBar();
   } else if (mode === 'wait') {
     box.replaceChildren(el('p', { class: 'appraise-title' }, el('b', { text: 'Ждут оценки: ' + pending + '.' }),
-      el('span', { text: st && st.running ? ' Оценщик давно не отвечает — похоже, прервался; оценки появятся, когда его запустят снова.' : ' Оценщик сейчас не работает — оценки появятся, когда его запустят.' })));
+      el('span', { text: st && st.running ? ' Оценщик давно не отвечает — похоже, прервался; облачный оценщик продолжит при следующей проверке (раз в 3 часа, в :20) или сразу после следующего парсинга.' : ' Облачный оценщик начнёт сам — сразу после парсинга или при проверке раз в 3 часа (в :20). Компьютер для этого не нужен.' })));
   } else if (mode === 'done') {
     box.replaceChildren(el('p', { class: 'appraise-title' }, el('b', { text: 'Все объявления оценены' }), el('span', { text: ' — ' + M.when(st.finishedAt) + '.' })));
   }
