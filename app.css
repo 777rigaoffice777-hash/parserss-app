@@ -243,6 +243,9 @@ select { appearance: none; padding-right: 34px; background-image: linear-gradien
 .shops li { display: flex; align-items: center; gap: 8px; padding: 4px 2px 4px 8px; border-radius: 12px; background: var(--card); }
 .shops .n { min-width: 22px; color: var(--sticker); font-weight: 700; font-variant-numeric: tabular-nums; }
 .shops .shop { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* значок площадки (логотип сайта) — перед названием */
+.shop-logo { display: inline-block; width: 16px; height: 16px; border-radius: 4px; background: #fff; padding: 1px; vertical-align: -4px; margin-right: 6px; flex: none; }
+.shops .shop { display: flex; align-items: center; }
 .mini { width: 30px; height: 30px; border-radius: 9px; border: 0; background: transparent; color: var(--mute); cursor: pointer; font-size: 12px; }
 .mini.red { color: var(--red); font-size: 18px; }
 .mini:disabled { opacity: .25; }

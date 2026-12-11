@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.4.5';
+const APP_VERSION = '1.4.6';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -51,6 +51,11 @@ const safeHttps = (u) => { try { const x = new URL(u); return x.protocol === 'ht
 const ssUrl = (u) => { const h = safeHttps(u); return h && /^https:\/\/(www\.)?ss\.com\//.test(h) ? h : null; };
 const thumbUrl = (u) => { const h = safeHttps(u); return h && /^https:\/\/([a-z0-9-]+\.)*ss\.com\//.test(h) ? h : null; };
 const shopName = (a) => a.newShop || (safeHttps(a.newUrl) ? new URL(a.newUrl).hostname.replace(/^www\./, '') : 'магазин');
+// Значок площадки — логотип сайта по адресу (владелец, 11.12.2026: «около сервисов я хотел бы лого этой компании… так легче
+// мне будет ориентироваться»). Берётся из сервиса значков Google, поэтому у новой площадки он появится сам; не загрузился — без значка.
+const logoHost = (s) => String(s || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split(/[/?#]/)[0];
+const shopLogo = (s) => { const h = logoHost(s); return /^[a-z0-9.-]+\.[a-z]{2,}$/.test(h)
+  ? el('img', { class: 'shop-logo', src: 'https://www.google.com/s2/favicons?sz=64&domain=' + encodeURIComponent(h), alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => e.target.remove() }) : null; };
 
 let toastTimer = null;
 function toast(text, kind) {
@@ -405,7 +410,7 @@ function findCard(x, n, cols) {
       el('div', { class: 'price used' }, el('span', { text: 'б/у' }), el('b', { text: x.price != null ? M.money(x.price) : (x.priceText || '—') })),
       el('div', { class: 'price new' }, el('span', { text: 'новый' }),
         a && x.newPrice != null ? el('b', { text: M.money(x.newPrice) }) : el('b', { class: 'muted', text: '—' }),
-        a && x.newPrice != null ? el('em', { text: shopName(a) + (a.analog ? ', аналог' : '') }) : null),
+        a && x.newPrice != null ? el('em', {}, shopLogo(a.newShop || a.newUrl), shopName(a) + (a.analog ? ', аналог' : '')) : null),
       sticker),
     v || (a && a.note) ? el('div', { class: 'verdict' },
       v ? el('span', { class: 'v ' + v[1], text: v[0] + (a.verdict === 'haggle' && a.haggleTo ? ' до ' + M.money(a.haggleTo) : '') }) : null,
@@ -456,7 +461,7 @@ function details(x) {
   const ss = !x.gone && ssUrl(x.url);
   if (ss) links.append(el('a', { class: 'btn primary', href: ss, target: '_blank', rel: 'noopener noreferrer' }, 'Открыть на ss.com', icon('out')));
   const shop = a && safeHttps(a.newUrl);
-  if (shop) links.append(el('a', { class: 'btn ghost', href: shop, target: '_blank', rel: 'noopener noreferrer' }, 'Новый в ' + shopName(a), icon('out')));
+  if (shop) links.append(el('a', { class: 'btn ghost', href: shop, target: '_blank', rel: 'noopener noreferrer' }, shopLogo(a.newShop || a.newUrl), 'Новый в ' + shopName(a), icon('out')));
   if (links.children.length) box.append(links);
   return box;
 }
@@ -775,7 +780,7 @@ function screenMore() {
       const box = el('details', { class: 'shops', 'data-k': k, open: openShops.has(k), ontoggle: (e) => { if (e.target.open) openShops.add(k); else openShops.delete(k); } },
         el('summary', {}, el('span', { text: s.title || k }), el('em', { text: items.length ? '№ ' + first + '–' + (first + items.length - 1) : 'пусто' })),
         s.description ? el('p', { class: 'fine', text: s.description }) : null,
-        el('ol', {}, items.map((v, i) => el('li', {}, el('span', { class: 'n', text: String(++n) }), el('span', { class: 'shop', text: v }),
+        el('ol', {}, items.map((v, i) => el('li', {}, el('span', { class: 'n', text: String(++n) }), el('span', { class: 'shop' }, shopLogo(v), v),
           el('button', { type: 'button', class: 'mini', 'aria-label': 'Выше', disabled: i === 0, onclick: () => { const L = draft().compare[k]; [L[i - 1], L[i]] = [L[i], L[i - 1]]; render(); } }, '▲'),
           el('button', { type: 'button', class: 'mini', 'aria-label': 'Ниже', disabled: i === items.length - 1, onclick: () => { const L = draft().compare[k]; [L[i + 1], L[i]] = [L[i], L[i + 1]]; render(); } }, '▼'),
           el('button', { type: 'button', class: 'mini red', 'aria-label': 'Убрать', onclick: () => { draft().compare[k].splice(i, 1); render(); } }, '×')))),
