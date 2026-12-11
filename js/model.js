@@ -173,17 +173,22 @@ export function coverage(a, compare) {
   return COVER.map(([key, name]) => {
     const list = (compare && compare[key]) || [];
     return { key, name, total: list.length, ok: list.filter((s) => ch[host(s)] === 'ok').length,
-      blocked: list.filter((s) => ch[host(s)] === 'blocked').length };
+      via: list.filter((s) => ch[host(s)] === 'via').length, blocked: list.filter((s) => ch[host(s)] === 'blocked').length };
   });
 }
 export function coverageAvg(apps, compare) {
   const all = apps.map((a) => coverage(a, compare)).filter(Boolean);
   if (!all.length) return null;
   return COVER.map(([key, name], i) => ({ key, name, total: all[0][i].total, n: all.length,
-    ok: all.reduce((s, c) => s + c[i].ok, 0) / all.length, blocked: all.reduce((s, c) => s + c[i].blocked, 0) / all.length }));
+    ok: all.reduce((s, c) => s + c[i].ok, 0) / all.length, via: all.reduce((s, c) => s + (c[i].via || 0), 0) / all.length,
+    blocked: all.reduce((s, c) => s + c[i].blocked, 0) / all.length }));
 }
 const n1 = (v) => (Math.round(v * 10) / 10).toLocaleString('ru-RU');
-export const coverText = (cov) => cov.map((c) => c.name + ' ' + n1(c.ok) + ' из ' + c.total + (c.blocked >= 0.05 ? ' (закрыто ' + n1(c.blocked) + ')' : '')).join(' · ');
+// via — цену площадки видели в выдаче агрегатора (salidzini.lv), а сам сайт программы не пускает.
+export const coverText = (cov) => cov.map((c) => {
+  const extra = [c.via >= 0.05 ? 'через агрегатор ' + n1(c.via) : '', c.blocked >= 0.05 ? 'закрыто ' + n1(c.blocked) : ''].filter(Boolean).join(', ');
+  return c.name + ' ' + n1(c.ok) + ' из ' + c.total + (extra ? ' (' + extra + ')' : '');
+}).join(' · ');
 
 export const APPRAISE_STALE = 30 * 60e3;
 export function appraiseProgress(st, now = Date.now()) {
