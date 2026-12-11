@@ -161,6 +161,30 @@ export const leftText = (ms) => {
 // { running, startedAt, updatedAt, total, done, current: { id, title, section }, finishedAt }.
 // Не идёт или не обновлялся 30 минут (оценщик прервался) — null. Время на объявление — среднее по уже оценённым
 // в этом заходе, до первого — 4 минуты; между записями полоска движется сама, но не дальше следующего объявления.
+// Сколько площадок из колонок «Где сравниваем цены нового» оценщик реально проверил (владелец, 11.12.2026:
+// «я должен понимать, насколько эффективно прошла оценка»). a.checked — { площадка: 'ok' | 'blocked' }, считаем
+// по текущим колонкам: владелец добавляет и убирает площадки, «из N» меняется само.
+export const COVER = [['shopsLV', 'Латвия'], ['shopsLTEE', 'Литва и Эстония'], ['shopsIntl', 'Международные']];
+const host = (s) => String(s || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/+$/, '');
+export function coverage(a, compare) {
+  if (!a || !a.checked) return null;
+  const ch = {};
+  for (const [k, v] of Object.entries(a.checked)) ch[host(k)] = v;
+  return COVER.map(([key, name]) => {
+    const list = (compare && compare[key]) || [];
+    return { key, name, total: list.length, ok: list.filter((s) => ch[host(s)] === 'ok').length,
+      blocked: list.filter((s) => ch[host(s)] === 'blocked').length };
+  });
+}
+export function coverageAvg(apps, compare) {
+  const all = apps.map((a) => coverage(a, compare)).filter(Boolean);
+  if (!all.length) return null;
+  return COVER.map(([key, name], i) => ({ key, name, total: all[0][i].total, n: all.length,
+    ok: all.reduce((s, c) => s + c[i].ok, 0) / all.length, blocked: all.reduce((s, c) => s + c[i].blocked, 0) / all.length }));
+}
+const n1 = (v) => (Math.round(v * 10) / 10).toLocaleString('ru-RU');
+export const coverText = (cov) => cov.map((c) => c.name + ' ' + n1(c.ok) + ' из ' + c.total + (c.blocked >= 0.05 ? ' (закрыто ' + n1(c.blocked) + ')' : '')).join(' · ');
+
 export const APPRAISE_STALE = 30 * 60e3;
 export function appraiseProgress(st, now = Date.now()) {
   if (!st || !st.running || !(st.total > 0)) return null;

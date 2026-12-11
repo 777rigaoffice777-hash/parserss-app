@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.4.2';
+const APP_VERSION = '1.4.3';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -338,7 +338,7 @@ function paintAppraise() {
   const st = S.data.appraiseStatus, p = M.appraiseProgress(st);
   const recentEnd = st && !st.running && st.finishedAt && Date.now() - Date.parse(st.finishedAt) < 6 * 3600e3;
   const mode = p ? 'run' : pending ? 'wait' : recentEnd ? 'done' : '';
-  const key = [mode, pending, p && p.done, p && p.total, p && p.current && p.current.id, st && st.finishedAt].join('|');
+  const key = [mode, pending, p && p.done, p && p.total, p && p.current && p.current.id, st && st.finishedAt, JSON.stringify(compareLists())].join('|');
   if (box.dataset.key === key) { paintAppraiseBar(); return; }
   box.dataset.key = key;
   box.hidden = !mode;
@@ -353,7 +353,10 @@ function paintAppraise() {
     box.replaceChildren(el('p', { class: 'appraise-title' }, el('b', { text: 'Ждут оценки: ' + pending + '.' }),
       el('span', { text: st && st.running ? ' Оценщик давно не отвечает — похоже, прервался; облачный оценщик продолжит при следующей проверке (раз в 3 часа, в :20) или сразу после следующего парсинга.' : ' Облачный оценщик начнёт сам — сразу после парсинга или при проверке раз в 3 часа (в :20). Компьютер для этого не нужен.' })));
   } else if (mode === 'done') {
-    box.replaceChildren(el('p', { class: 'appraise-title' }, el('b', { text: 'Все объявления оценены' }), el('span', { text: ' — ' + M.when(st.finishedAt) + '.' })));
+    const runApps = Object.values(S.data.appraisals || {}).filter((a) => a && a.checkedAt && st.startedAt && Date.parse(a.checkedAt) >= Date.parse(st.startedAt));
+    const avg = M.coverageAvg(runApps, compareLists());
+    box.replaceChildren(el('p', { class: 'appraise-title' }, el('b', { text: 'Все объявления оценены' }), el('span', { text: ' — ' + M.when(st.finishedAt) + '.' })),
+      avg ? el('p', { class: 'cover-sum', text: 'Проверено площадок в среднем по ' + avg[0].n + ' ' + M.plural(avg[0].n, 'оценке', 'оценкам', 'оценкам') + ': ' + M.coverText(avg) }) : null);
   }
 }
 function paintAppraiseBar() {
@@ -407,6 +410,7 @@ function findCard(x, n, cols) {
     v || (a && a.note) ? el('div', { class: 'verdict' },
       v ? el('span', { class: 'v ' + v[1], text: v[0] + (a.verdict === 'haggle' && a.haggleTo ? ' до ' + M.money(a.haggleTo) : '') }) : null,
       a && a.note ? el('p', { class: 'note', text: a.note }) : null) : null,
+    (() => { const cov = M.coverage(a, compareLists()); return cov ? el('p', { class: 'cover', text: 'Проверено площадок: ' + M.coverText(cov) }) : null; })(),
     open ? details(x) : null);
   card.addEventListener('click', (e) => {
     if (e.target.closest('a, button, summary, details')) return;
@@ -414,6 +418,13 @@ function findCard(x, n, cols) {
     card.replaceWith(findCard(x, n, cols));
   });
   return card;
+}
+// Колонки площадок из сохранённых настроек (не из черновика) — по ним считается «проверено N из M».
+function compareLists() {
+  const st = (S.data && S.data.settings) || {}, sc = (((S.data && S.data.schema) || {}).properties || {}).compare;
+  const out = {};
+  for (const [k] of M.COVER) out[k] = ((st.compare || {})[k]) || (sc && sc.properties && sc.properties[k] && sc.properties[k].default) || [];
+  return out;
 }
 const cityOrDash = (x) => el('span', { class: 'city', text: M.cityOf(x) || 'город не указан' });
 
