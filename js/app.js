@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.4.6';
+const APP_VERSION = '1.4.7';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -309,7 +309,8 @@ function paintFinds() {
   const rated = live.filter((x) => x.a).length, cheaper = live.filter((x) => x.save != null && x.save > 0).length;
   $('#f-count').textContent = String(live.length);
   $('#f-lede').textContent = live.length
-    ? 'Дешевле нового: ' + cheaper + ' из ' + live.length + '.' + (rated < live.length ? ' Ждут оценки: ' + (live.length - rated) + '.' : '')
+    ? cheaper + '/' + live.length + ' дешевле нового.' + // владелец, 11.12.2026: «38/42 дешевле нового. В таком порядке»
+       (rated < live.length ? ' Ждут оценки: ' + (live.length - rated) + '.' : '')
       + (goneN ? ' Снято с ss.com: ' + goneN + ' (серые, видны ' + M.GONE_DAYS + ' дней).' : '')
     : 'Пока пусто.';
   const last = M.lastRuns(d.runs);
@@ -538,7 +539,7 @@ function screenSections() {
           : last ? 'парсился ' + M.ago(last.at) + (last.period ? ' ' + M.periodName(last.period) : '') + ', ' + (last.found ?? 0) + ' объявл.' : 'ещё не парсился' }),
         next ? el('span', { class: 'next', text: 'следующий: ' + (Date.parse(next) - Date.now() < 90e3 ? 'в ближайший час' : M.when(next)) }) : null),
       saved.has(s.url) ? el('button', { type: 'button', class: 'btn ghost small res', onclick: () => { S.f.sec = s.url; S.f.cols = {}; go('finds'); } },
-        'Результат' + (c ? ' (' + c.n + (c.cheaper ? ', дешевле нового ' + c.cheaper : '') + ')' : '')) : null);
+        'Результат' + (c ? (c.cheaper ? ': ' + c.cheaper + '/' + c.n + ' дешевле нового' : ' (' + c.n + ')') : '')) : null);
   })));
   if (!list.length) wrap.append(el('div', { class: 'empty-state small' }, el('p', { text: 'Разделы не выбраны — парсеру нечего смотреть.' })));
   wrap.append(el('button', { type: 'button', class: 'btn ghost wide', onclick: addSheet }, '+ Добавить раздел'));
