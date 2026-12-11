@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.4.7';
+const APP_VERSION = '1.4.8';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -362,7 +362,7 @@ function paintAppraise() {
     const runApps = Object.values(S.data.appraisals || {}).filter((a) => a && a.checkedAt && st.startedAt && Date.parse(a.checkedAt) >= Date.parse(st.startedAt));
     const avg = M.coverageAvg(runApps, compareLists());
     box.replaceChildren(el('p', { class: 'appraise-title' }, el('b', { text: 'Все объявления оценены' }), el('span', { text: ' — ' + M.when(st.finishedAt) + '.' })),
-      avg ? el('p', { class: 'cover-sum', text: 'Проверено площадок в среднем по ' + avg[0].n + ' ' + M.plural(avg[0].n, 'оценке', 'оценкам', 'оценкам') + ': ' + M.coverText(avg) }) : null);
+      avg ? el('p', { class: 'cover-sum', text: 'Проверено площадок: ' + M.coverText(avg) }) : null);
   }
 }
 function paintAppraiseBar() {

@@ -164,7 +164,8 @@ export const leftText = (ms) => {
 // Сколько площадок из колонок «Где сравниваем цены нового» оценщик реально проверил (владелец, 11.12.2026:
 // «я должен понимать, насколько эффективно прошла оценка»). a.checked — { площадка: 'ok' | 'blocked' }, считаем
 // по текущим колонкам: владелец добавляет и убирает площадки, «из N» меняется само.
-export const COVER = [['shopsLV', 'Латвия'], ['shopsLTEE', 'Литва и Эстония'], ['shopsIntl', 'Международные']];
+// Подписи коротко (владелец, 11.12.2026): «LV 2,1/12 · LT+EE 0/6 · Международные 0,8/11», закрытые пока не показывать.
+export const COVER = [['shopsLV', 'LV'], ['shopsLTEE', 'LT+EE'], ['shopsIntl', 'Международные']];
 const host = (s) => String(s || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/+$/, '');
 export function coverage(a, compare) {
   if (!a || !a.checked) return null;
@@ -185,10 +186,8 @@ export function coverageAvg(apps, compare) {
 }
 const n1 = (v) => (Math.round(v * 10) / 10).toLocaleString('ru-RU');
 // via — цену площадки видели в выдаче агрегатора (salidzini.lv), а сам сайт программы не пускает.
-export const coverText = (cov) => cov.map((c) => {
-  const extra = [c.via >= 0.05 ? 'через агрегатор ' + n1(c.via) : '', c.blocked >= 0.05 ? 'закрыто ' + n1(c.blocked) : ''].filter(Boolean).join(', ');
-  return c.name + ' ' + n1(c.ok) + ' из ' + c.total + (extra ? ' (' + extra + ')' : '');
-}).join(' · ');
+// Только проверенные: «LV 2,1/12». Закрытые (blocked) и «через агрегатор» (via) в данных есть, но пока не показываются.
+export const coverText = (cov) => cov.map((c) => c.name + ' ' + n1(c.ok) + '/' + c.total).join(' · ');
 
 export const APPRAISE_STALE = 30 * 60e3;
 export function appraiseProgress(st, now = Date.now()) {
