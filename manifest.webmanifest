@@ -28,13 +28,5 @@
       "type": "image/png",
       "purpose": "maskable"
     }
-  ],
-  "id": "/parserss-app/",
-  "related_applications": [
-    {
-      "platform": "webapp",
-      "url": "https://777rigaoffice777-hash.github.io/parserss-app/manifest.webmanifest"
-    }
-  ],
-  "prefer_related_applications": false
+  ]
 }

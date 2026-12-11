@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.4.12';
+const APP_VERSION = '1.4.13';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -848,7 +848,9 @@ function screenMore() {
 }
 const openShops = new Set(); // какие группы магазинов раскрыты — не сворачиваются при правке
 let installBtn = null;
-window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installBtn = e; paintInstall(); if (S.tab === 'more') render(); });
+// Не глушим (без preventDefault): Chrome сам предлагает «Установить приложение», как у MyFamily и MyLove (владелец, 11.12.2026:
+// «дай мне нормально скачать аппликацию»). Событие запоминаем — для кнопки «📲 Установить» в плашке и в «Ещё».
+window.addEventListener('beforeinstallprompt', (e) => { installBtn = e; paintInstall(); if (S.tab === 'more') render(); });
 window.addEventListener('appinstalled', () => { installBtn = null; installDone = true; paintInstall(); });
 
 // Открыто во вкладке браузера, а не как приложение (владелец, 11.12.2026: «открывается как веб-браузер с поисковой
