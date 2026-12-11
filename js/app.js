@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.4.10';
+const APP_VERSION = '1.4.11';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -256,6 +256,7 @@ function render() {
   if (!$('#screen')) return;
   for (const b of document.querySelectorAll('.nav button')) b.setAttribute('aria-current', b.dataset.tab === S.tab ? 'page' : 'false');
   paintHeader();
+  paintInstall();
   const scr = $('#screen');
   if (!S.data) {
     scr.replaceChildren(el('div', { class: 'empty-state' }, el('div', { class: 'loader' }), el('p', { text: 'Загружаю данные с GitHub…' })));
@@ -814,7 +815,39 @@ function screenMore() {
 }
 const openShops = new Set(); // какие группы магазинов раскрыты — не сворачиваются при правке
 let installBtn = null;
-window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installBtn = e; if (S.tab === 'more') render(); });
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installBtn = e; paintInstall(); if (S.tab === 'more') render(); });
+window.addEventListener('appinstalled', () => { installBtn = null; installDone = true; paintInstall(); });
+
+// Открыто во вкладке браузера, а не как приложение (владелец, 11.12.2026: «открывается как веб-браузер с поисковой
+// строкой наверху. А мне хотелось бы, чтобы это открывалось как My Family и My Love»). Так бывает, когда телефон сделал
+// простой ярлык вместо установки. На телефоне сверху плашка: есть предложение Chrome — кнопка «Установить»; приложение
+// уже стоит (getInstalledRelatedApps, related_applications в manifest) — «откройте значком»; иначе — подсказка.
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isPhone = () => matchMedia('(pointer: coarse)').matches;
+const IN_APP_BROWSER = /; wv\)|Telegram|FBAN|FBAV|Instagram/i.test(navigator.userAgent);
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+let installHidden = false, installDone = false, alreadyInstalled = false;
+if (navigator.getInstalledRelatedApps) navigator.getInstalledRelatedApps().then((a) => { alreadyInstalled = a.length > 0; paintInstall(); }).catch(() => {});
+function paintInstall() {
+  const bar = $('#installbar');
+  if (!bar) return;
+  const show = !api.isLocal() && isPhone() && !isStandalone() && !installHidden;
+  bar.hidden = !show;
+  if (!show) return;
+  const text = installDone ? 'Готово: ParserSS установлен. Дальше открывайте его значком на экране — без адресной строки.'
+    : installBtn ? 'Это вкладка браузера. Установите ParserSS — будет открываться как приложение, без адресной строки, как MyFamily.'
+    : alreadyInstalled ? 'ParserSS уже установлен на телефоне, а это вкладка браузера. Откройте его из списка всех приложений (значок можно перетащить на экран) или здесь: меню ⋮ → «Открыть в приложении».'
+    : IN_APP_BROWSER ? 'Это встроенный браузер (Telegram и т. п.) — отсюда приложение не установить. В Telegram нажмите на ссылку долго → «Копировать», вставьте в адресную строку Chrome и откройте там.'
+    : IS_IOS ? 'Чтобы открывалось как приложение: в Safari «Поделиться» → «На экран „Домой“».'
+    : 'Сейчас ParserSS открыт во вкладке браузера. Чтобы был приложением: Chrome → меню ⋮ → «Установить приложение» (не «Создать ярлык»). Нет такого пункта — удалите старый ParserSS в Настройки → Приложения и откройте эту страницу снова.';
+  bar.replaceChildren(el('p', { text }),
+    installBtn ? el('button', { type: 'button', class: 'btn primary small', onclick: async () => {
+      installBtn.prompt();
+      const r = await installBtn.userChoice.catch(() => null);
+      if (r && r.outcome === 'accepted') { installBtn = null; installDone = true; paintInstall(); }
+    } }, '📲 Установить') : null,
+    el('button', { type: 'button', class: 'x', title: 'Скрыть', 'aria-label': 'Скрыть', onclick: () => { installHidden = true; paintInstall(); } }, '×'));
+}
 
 // --- Панель снизу (sheet) ------------------------------------------------------------------------------------
 function sheet(title, content, hint) {
@@ -888,6 +921,7 @@ function shell() {
       el('div', { class: 'wordmark', onclick: () => go('finds') }, el('img', { class: 'logo sm', src: 'icons/icon-192-v2.png', alt: '', 'aria-hidden': 'true' }), 'ParserSS', el('span', { class: 'ver', text: 'v' + APP_VERSION })), // номер всегда виден (владелец, 10.12.2026)
       el('span', { class: 'status', id: 'status' }),
       el('button', { type: 'button', class: 'round blue', id: 'sync', title: 'Обновить', 'aria-label': 'Обновить данные', onclick: () => { refresh(true); pollRuns(); } }, icon('refresh'))),
+    el('div', { class: 'installbar', id: 'installbar', hidden: true }),
     el('main', { id: 'screen' }),
     el('div', { class: 'savebar', id: 'savebar', hidden: true },
       el('p', { text: 'Есть несохранённые изменения' }),

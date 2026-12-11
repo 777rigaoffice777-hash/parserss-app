@@ -10,8 +10,31 @@
   "background_color": "#0d1326",
   "theme_color": "#0d1326",
   "icons": [
-    { "src": "icons/icon-192-v2.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "icons/icon-512-v2.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "icons/icon-maskable-512-v2.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-  ]
+    {
+      "src": "icons/icon-192-v2.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512-v2.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512-v2.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "id": "/parserss-app/",
+  "related_applications": [
+    {
+      "platform": "webapp",
+      "url": "https://777rigaoffice777-hash.github.io/parserss-app/manifest.webmanifest"
+    }
+  ],
+  "prefer_related_applications": false
 }
