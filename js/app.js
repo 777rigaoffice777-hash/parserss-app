@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.4.11';
+const APP_VERSION = '1.4.12';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -73,6 +73,7 @@ const S = {
   f: { sec: '', fresh: false, q: '', sortKey: 'save', sortDir: -1, city: '', cols: {} },
   shown: 40,
   open: new Set(), // раскрытые карточки
+  openWhy: new Set(), // раскрытые «Почему сравнили с …»
   draft: null,     // правки разделов и магазинов до «Сохранить»: { sections, compare }
   cloud: { runs: [], requestedAt: 0, wasActive: false, job: null, want: null, finishedAt: 0, shown: 0, shownFor: null },
   error: '',
@@ -417,6 +418,7 @@ function findCard(x, n, cols) {
     v || (a && a.note) ? el('div', { class: 'verdict' },
       v ? el('span', { class: 'v ' + v[1], text: v[0] + (a.verdict === 'haggle' && a.haggleTo ? ' до ' + M.money(a.haggleTo) : '') }) : null,
       a && a.note ? el('p', { class: 'note', text: a.note }) : null) : null,
+    whyBlock(x),
     (() => { const cov = M.coverage(a, compareLists()); return cov ? el('p', { class: 'cover', text: 'Проверено площадок: ' + M.coverText(cov) }) : null; })(),
     open ? details(x) : null);
   card.addEventListener('click', (e) => {
@@ -425,6 +427,37 @@ function findCard(x, n, cols) {
     card.replaceWith(findCard(x, n, cols));
   });
   return card;
+}
+// «Почему такой аналог» (владелец, 11.12.2026: «если такой карты больше нет, я хочу, чтобы было наглядное объяснение,
+// почему ты выбрал этот аналог»). Данные пишет оценщик в appraisals[id].analogWhy: { reason, cols, rows: [{ role: used |
+// chosen | other, name, vals, ok: ['✓'|'✗'|'≈'], price, why }], rule, source: { name, url } }. Таблица: само объявление,
+// выбранный аналог и ближайшие отвергнутые — с отметками по каждому параметру. Цена аналога — текущая (x.newPrice).
+const MARK = { '✓': 'ok', '✗': 'no', '≈': 'eq' };
+function whyBlock(x) {
+  const w = x.a && x.a.analogWhy;
+  if (!w || typeof w !== 'object') return null;
+  const rows = Array.isArray(w.rows) ? w.rows : [];
+  if (!rows.length && !w.reason) return null;
+  const chosen = rows.find((r) => r.role === 'chosen');
+  const cols = Array.isArray(w.cols) ? w.cols : [];
+  const sub = { used: 'это объявление, б/у', chosen: 'аналог — с ним считаем выгоду' };
+  const price = (r) => r.role === 'used' ? (x.price != null ? M.money(x.price) : '—')
+    : r.role === 'chosen' && x.newPrice != null ? M.money(x.newPrice) : r.price != null ? M.money(r.price) : '—';
+  const table = el('table', { class: 'why-t' },
+    el('thead', {}, el('tr', {}, el('th', { text: '№' }), el('th', { text: 'Что сравниваем' }), cols.map((c) => el('th', { text: c })), el('th', { class: 'pr', text: 'Цена' }))),
+    el('tbody', {}, rows.map((r, i) => el('tr', { class: 'r-' + (sub[r.role] ? r.role : 'other') },
+      el('td', { class: 'n', text: String(i + 1) }),
+      el('td', { class: 'nm' }, el('b', { text: r.name || '' }), el('small', { text: sub[r.role] || r.why || 'не подошёл' })),
+      cols.map((c, j) => { const m = (r.ok || [])[j]; return el('td', { class: MARK[m] || '' }, (r.vals || [])[j] || '—', m ? el('i', { text: ' ' + m }) : null); }),
+      el('td', { class: 'pr', text: price(r) })))));
+  const src = w.source && safeHttps(w.source.url);
+  return el('details', { class: 'why', open: S.openWhy.has(x.id), ontoggle: (e) => { if (e.target.open) S.openWhy.add(x.id); else S.openWhy.delete(x.id); } },
+    el('summary', { text: chosen && chosen.name ? '🔍 Почему сравнили с ' + chosen.name : '🔍 Почему нет аналога' }),
+    w.reason ? el('p', { class: 'why-reason', text: w.reason }) : null,
+    rows.length ? el('div', { class: 'why-wrap' }, table) : null,
+    !rows.length ? null : el('p', { class: 'why-rule', text: (w.rule || 'Аналог — самая дешёвая новая вещь, которая не хуже по главным параметрам.')
+      + ' ✓ — не хуже, ✗ — хуже, ≈ — разница до 5 %, в деле не заметна.' }),
+    src ? el('p', { class: 'why-src' }, 'Источник: ', el('a', { href: src, target: '_blank', rel: 'noopener noreferrer', text: w.source.name || src })) : null);
 }
 // Колонки площадок из сохранённых настроек (не из черновика) — по ним считается «проверено N из M».
 function compareLists() {
