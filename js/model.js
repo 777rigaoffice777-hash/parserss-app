@@ -50,6 +50,27 @@ export const cityOf = (x) => String(x.city || '').trim();
 export const pv = (x, k) => { const v = (x.params || {})[k]; return v && v !== '-' ? String(v) : ''; };
 const goneVisible = (x, now) => !x.goneAt || now - Date.parse(x.goneAt) < GONE_DAYS * 864e5;
 
+// Объём видеопамяти — всегда в ГБ (владелец, 11.12.2026: «все карты в гигабайтах»). Колонка ss.com называется
+// «Обьём, Mb», а продавцы пишут кто 8, кто 8000, кто 8192. До 256 — уже гигабайты; кратное 1000 — делим на 1000,
+// иначе на 1024. Меняется в одном месте — тут, и фильтр, сортировка и строка под объявлением берут уже ГБ.
+const MB_KEY = /^об[ьъ]?[её]м.*\bmb\b/i;
+export const GB_KEY = 'Объём, ГБ';
+export function toGb(v) {
+  const n = Number(String(v).replace(',', '.').replace(/[^\d.]/g, ''));
+  if (!String(v).trim() || !Number.isFinite(n) || n <= 0) return String(v);
+  const gb = n >= 256 ? (n % 1000 === 0 ? n / 1000 : n / 1024) : n;
+  return String(Math.round(gb * 10) / 10).replace('.', ',') + ' ГБ';
+}
+export function normParams(p) {
+  if (!p) return p;
+  const out = {};
+  for (const [k, v] of Object.entries(p)) {
+    if (MB_KEY.test(k)) out[GB_KEY] = v && v !== '-' ? toGb(v) : v;
+    else out[k] = v;
+  }
+  return out;
+}
+
 // Последний успешный запуск каждого раздела: для метки «свежее» и «спарсено … за …».
 export function lastRuns(runs) {
   const out = {};
@@ -64,7 +85,7 @@ export function buildRows(listings, appraisals, runs, now = Date.now()) {
     const newPrice = a && Number.isFinite(Number(a.newPrice)) && Number(a.newPrice) > 0 ? Number(a.newPrice) : null;
     const save = newPrice != null && x.price != null ? newPrice - x.price : null;
     const pct = save != null ? Math.round((save / newPrice) * 100) : null;
-    return { ...x, a, newPrice, save, pct, gone: !!x.goneAt,
+    return { ...x, params: normParams(x.params), a, newPrice, save, pct, gone: !!x.goneAt,
       fresh: !x.goneAt && !!last[x.section] && x.firstSeenAt === last[x.section].at };
   });
 }
