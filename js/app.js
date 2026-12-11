@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.3.2';
+const APP_VERSION = '1.4.0';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -82,6 +82,8 @@ function saveSnapshot() {
   try { localStorage.setItem(SNAP, JSON.stringify(S.data)); } catch { /* память телефона полна — без снимка */ }
 }
 
+const WHERE = () => (api.isLocal() ? 'на этом компьютере' : 'на GitHub');
+
 // --- Загрузка данных ----------------------------------------------------------------------------------------------
 let refreshing = null;
 function refresh(force) {
@@ -97,7 +99,7 @@ function refresh(force) {
         settings: settings || {}, schema: schema || { properties: {} }, version, checkedAt: Date.now() };
       S.error = '';
       saveSnapshot();
-      if (newerOnPc()) return;
+      if (!api.isLocal() && newerOnPc()) return;
       render();
       catchUp(); // данные и запуски на GitHub свежие — пропущенное расписание запускаем сразу, не через минуту
     } catch (e) {
@@ -129,6 +131,11 @@ function fail(e) {
 // Запуски парсера на GitHub: часто, пока идёт, иначе раз в минуту.
 const ACTIVE = ['queued', 'in_progress', 'waiting', 'requested', 'pending'];
 function cloudActive() {
+  if (api.isLocal()) {
+    const p = S.local && S.local.parse;
+    if (p && p.running) return { status: 'in_progress', local: true, startedAt: p.startedAt };
+    return Date.now() - S.cloud.requestedAt < 4000 ? { status: 'starting', local: true } : null;
+  }
   const r = S.cloud.runs[0];
   if (r && ACTIVE.includes(r.status)) return r;
   if (Date.now() - S.cloud.requestedAt < 90e3 && !(r && Date.parse(r.createdAt) >= S.cloud.requestedAt - 5e3)) return { status: 'starting' };
@@ -138,6 +145,7 @@ let pollTimer = null;
 async function pollRuns() {
   clearTimeout(pollTimer);
   if (!api.auth()) return;
+  if (api.isLocal()) return pollLocal();
   try { if (document.visibilityState === 'visible') {
     try { S.cloud.runs = await api.runs(); S.cloud.loadedAt = Date.now(); } catch { /* в следующий раз */ }
     const act = cloudActive(), active = !!act;
@@ -151,11 +159,31 @@ async function pollRuns() {
   pollTimer = setTimeout(pollRuns, cloudActive() ? 4000 : 60000);
 }
 
+// На компьютере: раз в 2 с (пока парсит — раз в 0,7 с) состояние сервера в VS Code — ход парсинга, синхронизация с
+// GitHub, отпечатки данных и кода. Данные сменились — перечитать; код приложения сменился — перезагрузить страницу
+// (если нет несохранённых правок), как прежняя страница.
+async function pollLocal() {
+  try {
+    const st = await api.localState();
+    const prev = S.local;
+    S.local = { ...st, at: Date.now() };
+    const active = !!cloudActive();
+    if (prev && prev.appV && st.appV !== prev.appV) { if (!dirty()) { location.reload(); return; } toast('Приложение обновилось — сохраните правки, и страница обновится.'); }
+    if (S.cloud.wasActive && !active) { S.cloud.finishedAt = Date.now(); setTimeout(() => { if (S.tab === 'sections') paintCloud(); }, 4200); }
+    if (prev && st.dataV !== prev.dataV) refresh(true);
+    S.cloud.wasActive = active;
+    paintHeader();
+    if (S.tab === 'sections') paintCloud();
+  } catch (e) { /* сервер перезапускается — проверим на следующем шаге */ }
+  pollTimer = setTimeout(pollRuns, cloudActive() ? 700 : 2000);
+}
+
 // Пропущенный парсинг по расписанию. Таймер GitHub ненадёжен (10.12.2026 за 20 часов сработал один раз, и парсинг
 // в 12:00 пропал), поэтому приложение, увидев раздел, которому пора уже больше 15 минут, само запускает на GitHub
 // парсинг «по расписанию» — GitHub спарсит те разделы, которым пора. Не чаще раза в 30 минут, только по свежим данным.
 const CATCHUP = 'parserss.catchup';
 function catchUp() {
+  if (api.isLocal()) return; // на компьютере по расписанию парсит сам компьютер
   if (!S.data || !S.data.runs || Date.now() - (S.data.checkedAt || 0) > 120e3 || Date.now() - (S.cloud.loadedAt || 0) > 120e3 || cloudActive()) return;
   const ago = new Date(Date.now() - 15 * 60e3);
   const late = savedSections().filter((s) => M.due(s, M.lastRunAtFor(S.data.runs, s.url), ago));
@@ -180,11 +208,11 @@ async function parseOnGithub(urls) {
     await api.dispatch(urls);
     S.cloud.requestedAt = Date.now();
     S.cloud.wasActive = true;
-    toast('Парсинг запущен на GitHub. Обычно это занимает 1–2 минуты.');
+    toast(api.isLocal() ? 'Парсинг запущен на этом компьютере.' : 'Парсинг запущен на GitHub. Обычно это занимает 1–2 минуты.');
     paintHeader();
     if (S.tab === 'sections') paintCloud();
     clearTimeout(pollTimer);
-    pollTimer = setTimeout(pollRuns, 5000);
+    pollTimer = setTimeout(pollRuns, api.isLocal() ? 300 : 5000);
   } catch (e) { fail(e); }
 }
 
@@ -196,9 +224,20 @@ function paintHeader() {
   const act = cloudActive();
   st.className = 'status' + (act ? ' busy' : S.error ? ' bad' : '');
   const pr = act ? cloudProg(act) : null;
-  st.textContent = pr ? 'Парсит на GitHub · ' + Math.floor(pr.shown * 100) + '%'
-    : S.error ? 'Нет связи с GitHub'
+  st.textContent = pr ? 'Парсит ' + WHERE() + ' · ' + Math.floor(pr.shown * 100) + '%'
+    : S.error ? (api.isLocal() ? S.error : 'Нет связи с GitHub')
+    : api.isLocal() ? syncText()
     : S.data && S.data.checkedAt ? 'Обновлено в ' + M.hm(S.data.checkedAt) : '';
+  if (!pr && !S.error && api.isLocal() && S.local && S.local.sync && S.local.sync.kind === 'warn') st.className = 'status bad';
+}
+// На компьютере вместо «Обновлено в …» — синхронизация с GitHub, как на прежней странице (parser/gitsync.js раз в минуту).
+function syncText() {
+  const st = S.local && S.local.sync;
+  if (!st || !st.checkedAt) return '';
+  const recent = (iso) => iso && Date.now() - new Date(iso) < 30 * 60e3;
+  if (st.kind === 'warn') return '⚠ ' + st.text;
+  if (recent(st.lastPull)) return '⬇ обновлено с GitHub в ' + M.hm(st.lastPull);
+  return '✓ последнее с GitHub · проверено ' + M.hm(st.checkedAt);
 }
 function go(tab) {
   if (!TABS.includes(tab)) tab = 'finds';
@@ -448,7 +487,9 @@ function screenSections() {
   })));
   if (!list.length) wrap.append(el('div', { class: 'empty-state small' }, el('p', { text: 'Разделы не выбраны — парсеру нечего смотреть.' })));
   wrap.append(el('button', { type: 'button', class: 'btn ghost wide', onclick: addSheet }, '+ Добавить раздел'));
-  wrap.append(el('p', { class: 'fine', text: 'По расписанию парсит GitHub круглосуточно, даже когда компьютер выключен. Он проверяет раз в час, кому пора, поэтому запуск бывает на 10–30 минут позже указанного времени.' }));
+  wrap.append(el('p', { class: 'fine', text: api.isLocal()
+    ? '☁ По расписанию парсит этот компьютер, пока открыт VS Code, а когда он выключен — GitHub (каждый час в :01 проверяет, кому пора). «Спарсить» здесь парсит на этом компьютере.'
+    : 'По расписанию парсит GitHub круглосуточно, даже когда компьютер выключен: каждый час в :01 проверяет, кому пора, поэтому запуск бывает на минуту-две позже указанного времени.' }));
   queueMicrotask(paintCloud);
   return wrap;
 }
@@ -466,6 +507,17 @@ function cloudWorkMs(run) {
   return urls.reduce((a, u) => a + M.sectionMs(runs, u), 0);
 }
 function cloudProg(act) {
+  if (act.local) {
+    const p = (S.local && S.local.parse) || {}, now = Date.now(), at = (S.local && S.local.at) || now;
+    const eta = p.eta ? Date.parse(p.eta) : NaN;
+    let f = p.done || 0;
+    if (!isNaN(eta) && eta > at) f = f + (1 - f) * Math.min(1, (now - at) / (eta - at));
+    const key = 'local:' + (act.startedAt || '');
+    if (S.cloud.shownFor !== key) S.cloud.shown = 0;
+    S.cloud.shownFor = key;
+    S.cloud.shown = Math.max(S.cloud.shown, Math.min(0.99, f));
+    return { phase: 'local', text: p.progress || 'начинаю…', eta: isNaN(eta) ? now + 10e3 : eta, done: f, shown: S.cloud.shown };
+  }
   const run = act.createdAt ? act : { createdAt: new Date(S.cloud.requestedAt || Date.now()).toISOString() };
   const p = M.cloudProgress(run, act.id ? S.cloud.job : null, cloudWorkMs(act));
   const key = act.id || 'starting';
@@ -479,12 +531,12 @@ function paintProg() {
   if (act) {
     const st = $('#status');
     const pr = cloudProg(act);
-    if (st) st.textContent = 'Парсит на GitHub · ' + Math.floor(pr.shown * 100) + '%';
+    if (st) st.textContent = 'Парсит ' + WHERE() + ' · ' + Math.floor(pr.shown * 100) + '%';
     const box = $('#cloudprog');
     if (!box) return;
     const left = pr.eta - Date.now();
     box.querySelector('i').style.width = (pr.shown * 100).toFixed(1) + '%';
-    box.querySelector('.prog-txt').textContent = Math.floor(pr.shown * 100) + '% · ' + M.PHASE[pr.phase] + ' · '
+    box.querySelector('.prog-txt').textContent = Math.floor(pr.shown * 100) + '% · ' + (pr.text || M.PHASE[pr.phase]) + ' · '
       + (left > 1500 ? 'закончится примерно в ' + M.hm(new Date(pr.eta).toISOString()) + ' (через ' + M.leftText(left) + ')' : 'вот-вот закончится');
   } else {
     const box = $('#cloudprog');
@@ -499,8 +551,12 @@ function paintCloud() {
   if (!box) return;
   const act = cloudActive(), r = S.cloud.runs[0], last = lastRun();
   const fresh = !act && Date.now() - S.cloud.finishedAt < 4000; // только что закончил — 100 % «готово»
-  const state = act ? 'Парсинг на GitHub…'
-    : fresh ? 'Парсинг на GitHub закончен, забираю данные…'
+  // Перерисовываем блок, только когда что-то поменялось: иначе полоска при каждом опросе сбрасывалась бы в ноль.
+  const key = [!!act, fresh, last && last.at, savedSections().length, r && r.id, r && r.status, r && r.conclusion].join('|');
+  if (box.dataset.key === key) { paintProg(); return; }
+  box.dataset.key = key;
+  const state = act ? 'Парсинг ' + WHERE() + '…'
+    : fresh ? 'Парсинг ' + WHERE() + ' закончен, забираю данные…'
     : last ? 'Последний парсинг ' + M.when(last.at) + ': найдено ' + (last.found ?? 0) + ', новых ' + (last.new ?? 0)
       + (last.gone ? ', снято ' + last.gone : '') + (last.ok === false ? '. С ошибкой.' : '.')
     : 'Парсинг ещё не запускался.';
@@ -511,6 +567,7 @@ function paintCloud() {
     r && r.status === 'completed' && r.conclusion && r.conclusion !== 'success' && r.conclusion !== 'cancelled'
       ? el('p', { class: 'cloud-err' }, 'Последний запуск на GitHub не удался. ', el('a', { href: safeHttps(r.url) || '#', target: '_blank', rel: 'noopener noreferrer', text: 'Подробности' }))
       : null].filter(Boolean));
+  paintProg();
 }
 
 // «Добавить раздел»: выпадающие списки, как на ss.com (дерево собирает GitHub), или ссылка на раздел.
@@ -606,19 +663,21 @@ async function saveDraft() {
   const changed = {};
   if (JSON.stringify(d.sections) !== JSON.stringify(base.sections)) changed.search = { sections: d.sections };
   for (const k of Object.keys(d.compare)) if (JSON.stringify(d.compare[k]) !== JSON.stringify(base.compare[k])) (changed.compare = changed.compare || {})[k] = d.compare[k];
+  let saved = null;
   try {
     if (changed.search && !M.sectionsValid(changed.search.sections)) throw new Error('В списке разделов что-то не так — обновите страницу и попробуйте снова.');
     for (let i = 0; ; i++) {
       const cur = await api.fileWithSha('config/settings.json');
       const merged = M.mergeSettings(S.data.schema, JSON.parse(cur.text), changed);
-      try { await api.writeFile('config/settings.json', JSON.stringify(merged, null, 2) + '\n', cur.sha, 'Настройки изменены в приложении на телефоне'); break; }
+      try { saved = await api.writeFile('config/settings.json', JSON.stringify(merged, null, 2) + '\n', cur.sha, 'Настройки изменены в приложении на телефоне'); break; }
       catch (e) { if (e.kind !== 'conflict' || i >= 2) throw e; }
     }
     const was = new Set(base.sections.map((s) => s.url));
     const added = d.sections.filter((s) => !was.has(s.url)).map((s) => s.url);
     S.draft = null;
     await refresh(true);
-    if (added.length) { await parseOnGithub(added); toast('Сохранено. Новые разделы уже парсятся на GitHub.'); }
+    if (api.isLocal()) { toast(saved && saved.text ? saved.text : 'Сохранено.', saved && saved.ok === false ? 'bad' : undefined); if (saved && saved.parsing) { S.cloud.requestedAt = Date.now(); pollRuns(); } }
+    else if (added.length) { await parseOnGithub(added); toast('Сохранено. Новые разделы уже парсятся на GitHub.'); }
     else toast('Сохранено на GitHub.');
   } catch (e) {
     if (e.kind === 'auth') { fail(e); return; }
@@ -682,6 +741,12 @@ function screenMore() {
       'От ' + M.when(v.date) + '. ' + (v.changes || '')) : null,
     v && !same ? el('button', { type: 'button', class: 'btn blue', onclick: () => { sessionStorage.removeItem('parserss.reloadFor'); location.reload(); } }, 'Обновить приложение') : null,
     el('p', { class: 'fine', text: 'Данные проверены ' + (S.data.checkedAt ? M.when(S.data.checkedAt) : '—') + '.' })));
+  if (api.isLocal()) {
+    wrap.append(el('div', { class: 'block' }, el('h2', { text: 'На этом компьютере' }),
+      el('p', { class: 'fine', text: 'Это то же приложение, что на телефоне. Здесь данные — из папки проекта, парсинг идёт на этом компьютере, «Сохранить» отправляет настройки на GitHub. С GitHub всё забирается само раз в минуту.' }),
+      el('a', { class: 'btn ghost', href: '/classic' }, 'Прежняя страница настроек')));
+    return wrap;
+  }
   const a = api.auth();
   wrap.append(el('div', { class: 'block' }, el('h2', { text: 'Ключ доступа' }),
     el('p', { class: 'fine', text: 'Ключ хранится только на этом телефоне и открывает репозиторий ' + (a ? a.repo : '') + '. Потеряли телефон — удалите ключ на github.com в Settings → Developer settings → Personal access tokens.' }),
@@ -800,6 +865,18 @@ document.addEventListener('visibilitychange', () => {
 setInterval(() => { if (document.visibilityState === 'visible' && api.auth() && $('#screen') && !$('.backdrop')) refresh(); }, 60000);
 window.addEventListener('beforeunload', (e) => { if (dirty()) { e.preventDefault(); e.returnValue = ''; } });
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* без офлайна */ });
-keyFromLink();
-boot();
+// На компьютере ссылки на сайты открываются в обычном браузере (как на прежней странице), без офлайн-кэша.
+document.addEventListener('click', (e) => {
+  const a = e.target.closest && e.target.closest('a[target="_blank"]');
+  if (!a || !api.isLocal() || !/^https:\/\//.test(a.href)) return;
+  e.preventDefault();
+  api.openExternal(a.href).catch(() => window.open(a.href, '_blank', 'noopener'));
+});
+api.init().then(() => {
+  if (!api.isLocal()) {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* без офлайна */ });
+    keyFromLink();
+  }
+  document.documentElement.classList.toggle('pc', api.isLocal());
+  boot();
+});
