@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.4.13';
+const APP_VERSION = '1.4.14';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -514,18 +514,28 @@ function sortSheet() {
     } }, el('span', { text: sortName(k) }), el('b', { text: k === key ? (dir < 0 ? '↓ по убыванию' : '↑ по возрастанию') : '' })))),
   'Нажмите ещё раз на выбранное, чтобы отсортировать в обратную сторону.');
 }
+// Окно фильтров (владелец, 11.12.2026: «там кнопка „Сбросить фильтр“, но нужно кнопку ещё „Применить“»): выбор сразу
+// виден в списке, «Применить» закрывает окно и показывает, сколько объявлений осталось. Объём — «от N ГБ» (M.isMinCol).
 function filterSheet() {
-  const rows = M.buildRows(S.data.listings, S.data.appraisals, S.data.runs).filter((x) => !S.f.sec || x.section === S.f.sec);
+  const all = M.buildRows(S.data.listings, S.data.appraisals, S.data.runs);
+  const rows = all.filter((x) => !S.f.sec || x.section === S.f.sec);
   const { cols } = M.selectRows(rows, S.f);
-  const pick = (label, vals, cur, onchange) => el('label', { class: 'field' }, el('span', { text: label }),
-    el('select', { onchange: (e) => { onchange(e.target.value); S.shown = 40; paintFinds(); } },
-      el('option', { value: '', text: 'все' }), vals.map((v) => el('option', { value: v, text: v, selected: v === cur }))));
+  const left = () => M.selectRows(all, S.f).list.filter((x) => !x.gone).length;
+  const apply = el('button', { type: 'button', class: 'btn primary', onclick: () => { closeSheet(); paintFinds(); } });
+  const paintApply = () => { apply.textContent = 'Применить (' + left() + ')'; };
+  const gb = (v) => (/гб/i.test(v) ? v : v + ' ГБ');
+  const pick = (label, vals, cur, onchange, min) => el('label', { class: 'field' }, el('span', { text: min ? label + ' — от' : label }),
+    el('select', { onchange: (e) => { onchange(e.target.value); S.shown = 40; paintFinds(); paintApply(); } },
+      el('option', { value: '', text: 'все' }), vals.map((v) => el('option', { value: v, text: min ? 'от ' + gb(v) : v, selected: v === cur }))));
+  paintApply();
   const cities = [...new Set(rows.map(M.cityOf).filter(Boolean))].sort(M.coll.compare);
   if (S.f.city && !cities.includes(S.f.city)) cities.push(S.f.city);
   sheet('Показать только', el('div', { class: 'form' },
     pick('Город', cities, S.f.city, (v) => { S.f.city = v; }),
-    cols.map((k) => pick(k, [...new Set(rows.map((x) => M.pv(x, k)).filter(Boolean))].sort(M.coll.compare), S.f.cols[k], (v) => { S.f.cols[k] = v; })),
-    el('button', { type: 'button', class: 'btn ghost', onclick: () => { S.f.city = ''; S.f.cols = {}; S.f.fresh = false; closeSheet(); paintFinds(); } }, 'Сбросить фильтры')),
+    cols.map((k) => pick(k, [...new Set(rows.map((x) => M.pv(x, k)).filter(Boolean))].sort(M.coll.compare), S.f.cols[k], (v) => { S.f.cols[k] = v; }, M.isMinCol(k))),
+    el('div', { class: 'sheet-actions' },
+      el('button', { type: 'button', class: 'btn ghost', onclick: () => { S.f.city = ''; S.f.cols = {}; S.f.fresh = false; closeSheet(); paintFinds(); } }, 'Сбросить фильтры'),
+      apply)),
   cols.length ? '' : 'Колонки раздела (память, частота…) появляются, когда выбран один раздел.');
 }
 

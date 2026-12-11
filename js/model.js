@@ -61,6 +61,17 @@ export function toGb(v) {
   const gb = n >= 256 ? (n % 1000 === 0 ? n / 1000 : n / 1024) : n;
   return String(Math.round(gb * 10) / 10).replace('.', ',') + ' ГБ';
 }
+// Объём — фильтр «от N» (владелец, 11.12.2026: «нужно объем от… от 11 гигабайт и все выше ищет»): у видеокарт «Объём, ГБ»,
+// у памяти — колонка ss.com «RAM» (гигабайты). Остальные колонки — точное совпадение.
+export const isMinCol = (k) => k === GB_KEY || /^ram$/i.test(k);
+const numOf = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
+export function colMatch(x, k, want) {
+  if (!want) return true;
+  const v = pv(x, k);
+  if (!isMinCol(k)) return v === want;
+  const a = numOf(v), b = numOf(want);
+  return a != null && b != null && a >= b;
+}
 export function normParams(p) {
   if (!p) return p;
   const out = {};
@@ -107,7 +118,7 @@ export function selectRows(rows, f) {
   const q = (f.q || '').trim().toLowerCase();
   const list = rows.filter((x) => (!f.sec || x.section === f.sec) && (!f.fresh || x.fresh)
     && (!f.city || cityOf(x) === f.city)
-    && cols.every((k) => !(f.cols || {})[k] || pv(x, k) === f.cols[k])
+    && cols.every((k) => colMatch(x, k, (f.cols || {})[k]))
     && (!q || (x.title + ' ' + Object.values(x.params || {}).join(' ') + ' ' + (x.city || '') + ' ' + ((x.a && x.a.model) || '')).toLowerCase().includes(q)));
   let key = f.sortKey || 'save';
   if (key.startsWith('p:') && !cols.includes(key.slice(2))) key = 'save';
