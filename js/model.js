@@ -1,10 +1,14 @@
 // Логика данных — та же, что у страницы ParserSS на компьютере (tools/vscode-parserss/results.js, panel.js,
 // parser/run.js в закрытом репозитории): выгода, метки, расписание, счётчики. Меняется там — меняется и здесь.
 
-export const PERIODS = [['today', 'за сегодня'], ['today-2', 'за 2 дня'], ['today-5', 'за 5 дней'], ['all', 'все объявления']];
+// Периоды раздела (владелец, 12.12.2026: «сутки, 3 дня, 5 дней и за всё время»). «Сутки» и «3 дня» парсер отбирает по дате
+// объявления (у ss.com их нет — parser/ss.js periodPlan). Старые значения из настроек показываются как ближайшие новые.
+export const PERIODS = [['1d', 'за сутки'], ['3d', 'за 3 дня'], ['5d', 'за 5 дней'], ['all', 'за всё время']];
+const OLD_PERIODS = { today: ['1d', 'за сегодня'], 'today-2': ['3d', 'за 2 дня'], 'today-5': ['5d', 'за 5 дней'] };
+export const periodKey = (p) => (OLD_PERIODS[p] ? OLD_PERIODS[p][0] : p);
 export const FREQS = [['manual', 'только кнопкой'], ['1h', 'каждый час'], ['3h', 'каждые 3 часа'], ['6h', 'каждые 6 часов'], ['12h', '2 раза в день'], ['24h', 'раз в день']];
 export const AT_FREQS = ['24h', '12h']; // для них важно время
-export const periodName = (p) => (PERIODS.find(([k]) => k === p) || [])[1] || '';
+export const periodName = (p) => (OLD_PERIODS[p] ? OLD_PERIODS[p][1] : (PERIODS.find(([k]) => k === p) || [])[1] || ''); // старые — для истории
 export const GONE_DAYS = 5; // снятые с ss.com видны ещё 5 дней, потом скрываются
 
 export const short = (title) => String(title || '').split(' › ').pop();
@@ -109,6 +113,41 @@ export function colsFor(list) {
   return keys;
 }
 
+// Модель объявления — коротко, для подсказок «Модели» под поиском (владелец, 12.12.2026: «чтобы он уже предлагал мне модели,
+// которые нашёл за это количество объявлений»). Видеокарты — по чипу (RTX 5070 Ti, RX 9070 XT, Arc B580), память — тип и
+// объём (DDR4 · 8 ГБ), прочее — модель из оценки до запятой или тире. Сначала по модели оценщика, иначе по тексту объявления.
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+function gpuModel(t) {
+  let m = /\b(rtx|gtx|gts|gt)\s*-?\s*(\d{3,4})\s*(ti\s*super|ti|super)?(?![a-z0-9])/i.exec(t);
+  if (m) return m[1].toUpperCase() + ' ' + m[2] + (m[3] ? ' ' + m[3].split(/\s+/).map(cap).join(' ') : '');
+  m = /\brx\s*-?\s*(vega\s*\d{2}|\d{3,4})\s*(xtx|xt|gre)?(?![a-z0-9])/i.exec(t);
+  if (m) return 'RX ' + m[1].replace(/vega\s*/i, 'Vega ') + (m[2] ? ' ' + m[2].toUpperCase() : '');
+  m = /\barc\s*([ab]\d{3})\b/i.exec(t);
+  if (m) return 'Arc ' + m[1].toUpperCase();
+  m = /\bcmp\s*(\d+hx)\b/i.exec(t);
+  return m ? 'CMP ' + m[1].toUpperCase() : null;
+}
+function ramModel(t) {
+  const ddr = /\bDDR(\d)/i.exec(t);
+  const kit = /(?<![A-Za-z0-9])(\d+)\s*[×x]\s*(\d+)\s*(?:ГБ|GB|G)(?![A-Za-zА-Яа-я])/i.exec(t), one = /(?<![A-Za-z0-9])(\d+)\s*(?:ГБ|GB)(?![A-Za-zА-Яа-я])/i.exec(t); // \b не видит конец русского «ГБ»
+  const gb = kit ? kit[1] + '×' + kit[2] + ' ГБ' : one ? one[1] + ' ГБ' : '';
+  return ddr ? 'DDR' + ddr[1] + (gb ? ' · ' + gb : '') : null;
+}
+export function modelOf(x) {
+  const am = (x.a && x.a.model) || '', title = x.title || '', sec = String(x.section || '');
+  if (/\/video\//.test(sec)) return gpuModel(am) || gpuModel(title);
+  if (/\/ram\/|memory/.test(sec)) return ramModel(am) || ramModel(title + ' ' + Object.values(x.params || {}).join(' '));
+  if (!am) return null;
+  const s = am.split(/,| — | - |\(/)[0].trim();
+  return s ? s.slice(0, 40) : null;
+}
+// Подсказки: модели в этих объявлениях и сколько раз встречается — частые первыми.
+export function modelChips(rows) {
+  const n = new Map();
+  for (const x of rows) { const m = modelOf(x); if (m) n.set(m, (n.get(m) || 0) + 1); }
+  return [...n].sort((a, b) => b[1] - a[1] || coll.compare(a[0], b[0]));
+}
+
 export const FIRST_DIR = { save: -1, used: 1, new: 1, city: 1 };
 const VAL = { save: (x) => x.save, used: (x) => x.price, new: (x) => x.newPrice };
 
@@ -118,6 +157,7 @@ export function selectRows(rows, f) {
   const q = (f.q || '').trim().toLowerCase();
   const list = rows.filter((x) => (!f.sec || x.section === f.sec) && (!f.fresh || x.fresh)
     && (!f.city || cityOf(x) === f.city)
+    && (!f.model || modelOf(x) === f.model)
     && cols.every((k) => colMatch(x, k, (f.cols || {})[k]))
     && (!q || (x.title + ' ' + Object.values(x.params || {}).join(' ') + ' ' + (x.city || '') + ' ' + ((x.a && x.a.model) || '')).toLowerCase().includes(q)));
   let key = f.sortKey || 'save';
@@ -303,7 +343,7 @@ export function mergeSettings(schema, oldValues, newValues) {
   for (const [k, v] of Object.entries(oldValues)) if (!(k in out)) out[k] = v;
   return out;
 }
-const PERIOD_KEYS = PERIODS.map(([k]) => k), FREQ_KEYS = FREQS.map(([k]) => k);
+const PERIOD_KEYS = [...PERIODS.map(([k]) => k), ...Object.keys(OLD_PERIODS)], FREQ_KEYS = FREQS.map(([k]) => k);
 export function sectionsValid(v) {
   return Array.isArray(v) && v.every((x) => x && typeof x.title === 'string' && typeof x.url === 'string'
     && /^https:\/\/www\.ss\.com\/ru\/(?:[a-z0-9-]+\/)+$/.test(x.url) && (x.period === undefined || PERIOD_KEYS.includes(x.period))

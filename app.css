@@ -121,6 +121,10 @@ a { color: var(--blue); }
 .chips::-webkit-scrollbar { display: none; }
 .chip { flex: none; border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 7px 14px; cursor: pointer; color: var(--mute); white-space: nowrap; }
 .chip.on { background: var(--ink); color: var(--night); border-color: var(--ink); font-weight: 600; }
+/* Подсказки моделей под поиском */
+.chips.models { align-items: center; margin-top: 10px; padding-top: 0; padding-bottom: 10px; }
+.models-label { flex: none; font-size: 13px; color: var(--mute); }
+.chip-n { margin-left: 6px; font-size: 12px; opacity: .65; font-variant-numeric: tabular-nums; }
 .search { display: flex; align-items: center; gap: 8px; background: var(--deep); border: 1px solid var(--line); border-radius: 14px; padding: 0 12px; color: var(--mute); }
 .search input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 12px 0; outline: none; color: var(--ink); }
 .toolbar { display: flex; gap: 8px; padding: 10px 0 14px; overflow-x: auto; scrollbar-width: none; }

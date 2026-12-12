@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.4.14';
+const APP_VERSION = '1.5.0';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -70,7 +70,7 @@ function toast(text, kind) {
 const S = {
   data: null,      // { sha, listings, appraisals, runs, settings, schema, version, checkedAt }
   tab: 'finds',
-  f: { sec: '', fresh: false, q: '', sortKey: 'save', sortDir: -1, city: '', cols: {} },
+  f: { sec: '', fresh: false, q: '', sortKey: 'save', sortDir: -1, city: '', cols: {}, model: '' },
   shown: 40,
   open: new Set(), // раскрытые карточки
   openWhy: new Set(), // раскрытые «Почему сравнили с …»
@@ -285,11 +285,12 @@ function screenFinds() {
   if (secs.length > 1) {
     wrap.append(el('div', { class: 'chips', role: 'tablist' },
       [['', 'Все разделы'], ...secs.map(([u, t]) => [u, M.short(t)])].map(([u, t]) => el('button', { class: 'chip' + (S.f.sec === u ? ' on' : ''), type: 'button',
-        onclick: () => { S.f.sec = u; S.f.cols = {}; S.shown = 40; render(); } }, t))));
+        onclick: () => { S.f.sec = u; S.f.cols = {}; S.f.model = ''; S.shown = 40; render(); } }, t))));
   }
   const q = el('input', { type: 'search', placeholder: 'Модель, память, город…', 'aria-label': 'Поиск', value: S.f.q,
     oninput: (e) => { S.f.q = e.target.value; S.shown = 40; paintFinds(); } });
   wrap.append(el('label', { class: 'search' }, icon('search'), q));
+  wrap.append(el('div', { class: 'chips models', id: 'f-models', hidden: true, 'aria-label': 'Модели в объявлениях' }));
   wrap.append(el('div', { class: 'toolbar' },
     el('button', { type: 'button', class: 'pill', id: 'f-sort', onclick: sortSheet }, icon('sort'), el('span')),
     el('button', { type: 'button', class: 'pill', id: 'f-filt', onclick: filterSheet }, icon('filter'), el('span')),
@@ -322,6 +323,7 @@ function paintFinds() {
     return (urls.length > 1 ? name + ': ' : '') + (r ? 'спарсено ' + M.when(r.at) + ', ' + (M.periodName(r.period) || 'период не записан') : 'ещё не парсился');
   }).join('. ');
   paintAppraise();
+  paintModels(inSec);
   $('#f-sort span').textContent = sortName(key) + (dir < 0 ? ' ↓' : ' ↑');
   const nf = (S.f.city ? 1 : 0) + Object.values(S.f.cols).filter(Boolean).length;
   $('#f-filt span').textContent = nf ? 'Фильтры: ' + nf : 'Фильтры';
@@ -376,6 +378,21 @@ function paintAppraiseBar() {
   box.querySelector('.prog-txt').textContent = Math.floor(p.frac * 100) + '% · закончится примерно в ' + M.hm(new Date(p.eta).toISOString()) + ' (через ' + M.leftText(left) + ')';
 }
 setInterval(() => { if (S.tab === 'finds') paintAppraise(); }, 1000);
+
+// Подсказки моделей под поиском: модели, найденные в объявлениях раздела, со счётчиком; нажал — только эта модель,
+// ещё раз — снова все. Меньше двух моделей — ряд не показываем.
+function paintModels(rows) {
+  const box = $('#f-models');
+  if (!box) return;
+  const chips = M.modelChips(rows.filter((x) => !x.gone));
+  if (S.f.model && !chips.some(([m]) => m === S.f.model)) S.f.model = '';
+  box.hidden = chips.length < 2;
+  if (box.hidden) return;
+  box.replaceChildren(el('span', { class: 'models-label', text: 'Модели:' }), ...chips.map(([m, n]) => el('button', { type: 'button', class: 'chip' + (S.f.model === m ? ' on' : ''),
+    'aria-pressed': String(S.f.model === m), onclick: () => { S.f.model = S.f.model === m ? '' : m; S.shown = 40; paintFinds(); } }, m, el('span', { class: 'chip-n', text: String(n) }))));
+  const on = box.querySelector('.chip.on'); // выбранная модель — в видимой части ряда
+  if (on) box.scrollLeft = Math.max(0, on.offsetLeft - box.offsetLeft - 60);
+}
 
 function findCard(x, n, cols) {
   const a = x.a;
@@ -534,7 +551,7 @@ function filterSheet() {
     pick('Город', cities, S.f.city, (v) => { S.f.city = v; }),
     cols.map((k) => pick(k, [...new Set(rows.map((x) => M.pv(x, k)).filter(Boolean))].sort(M.coll.compare), S.f.cols[k], (v) => { S.f.cols[k] = v; }, M.isMinCol(k))),
     el('div', { class: 'sheet-actions' },
-      el('button', { type: 'button', class: 'btn ghost', onclick: () => { S.f.city = ''; S.f.cols = {}; S.f.fresh = false; closeSheet(); paintFinds(); } }, 'Сбросить фильтры'),
+      el('button', { type: 'button', class: 'btn ghost', onclick: () => { S.f.city = ''; S.f.cols = {}; S.f.model = ''; S.f.fresh = false; closeSheet(); paintFinds(); } }, 'Сбросить фильтры'),
       apply)),
   cols.length ? '' : 'Колонки раздела (память, частота…) появляются, когда выбран один раздел.');
 }
@@ -573,7 +590,7 @@ function screenSections() {
           onclick: () => { draft().sections = draft().sections.filter((x) => x.url !== s.url); render(); toast('Раздел убран. Нажмите «Сохранить», чтобы перестать его парсить.'); } }, icon('close'))),
       el('div', { class: 'sec-ctl' },
         el('label', { class: 'field period' }, el('span', { text: 'Период' }),
-          el('select', { onchange: (e) => upd('period', e.target.value) }, M.PERIODS.map(([k, t]) => el('option', { value: k, text: t, selected: k === (s.period || 'today-5') })))),
+          el('select', { onchange: (e) => upd('period', e.target.value) }, M.PERIODS.map(([k, t]) => el('option', { value: k, text: t, selected: k === M.periodKey(s.period || '5d') })))),
         el('label', { class: 'field freq' + (M.AT_FREQS.includes(freq) ? '' : ' solo') }, el('span', { text: 'Парсить' }),
           el('select', { onchange: (e) => upd('frequency', e.target.value) }, M.FREQS.map(([k, t]) => el('option', { value: k, text: t, selected: k === freq })))),
         M.AT_FREQS.includes(freq) ? el('label', { class: 'field at' }, el('span', { text: 'в' }),
@@ -674,7 +691,7 @@ function paintCloud() {
 async function addSheet() {
   const body = el('div', { class: 'form' });
   const pickBox = el('div', { class: 'cascade' });
-  const period = el('select', {}, M.PERIODS.map(([k, t]) => el('option', { value: k, text: t, selected: k === 'today-5' })));
+  const period = el('select', {}, M.PERIODS.map(([k, t]) => el('option', { value: k, text: t, selected: k === '5d' })));
   const link = el('input', { type: 'url', placeholder: 'https://www.ss.com/ru/…', inputmode: 'url' });
   const note = el('p', { class: 'fine' });
   const addBtn = el('button', { type: 'button', class: 'btn primary wide', disabled: true }, 'Добавить раздел');
