@@ -119,10 +119,22 @@ a { color: var(--blue); }
 /* Разделы-фишки, поиск, панель сортировки */
 .chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 12px; margin: 0 -14px; padding-inline: 14px; scrollbar-width: none; }
 .chips::-webkit-scrollbar { display: none; }
+/* Стрелки по краям ряда, который не помещается */
+.scroller { display: flex; align-items: flex-start; gap: 6px; }
+.scroller .chips { flex: 1; min-width: 0; margin: 0; padding-inline: 2px; }
+.scr-btn { flex: none; display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 1px solid var(--line); border-radius: 50%;
+  background: var(--deep); color: var(--ink); cursor: pointer; }
+.scr-btn:disabled { opacity: .3; cursor: default; }
+@media (hover: hover) { .scr-btn:not(:disabled):hover { border-color: var(--ink); } }
+.scroller.for-models { align-items: center; padding-bottom: 8px; }
+.scroller.for-models .chips { padding-block: 2px; }
+.scroller .chips.open { flex-wrap: wrap; overflow: visible; }
+.models-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; margin-top: 6px; }
+.models-all { padding: 8px 2px; border: 0; background: transparent; color: var(--blue); font-weight: 600; cursor: pointer; }
 .chip { flex: none; border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 7px 14px; cursor: pointer; color: var(--mute); white-space: nowrap; }
 .chip.on { background: var(--ink); color: var(--night); border-color: var(--ink); font-weight: 600; }
 /* Подсказки моделей под поиском */
-.chips.models { align-items: center; margin-top: 10px; padding-top: 0; padding-bottom: 10px; }
+.chips.models { align-items: center; }
 .models-label { flex: none; font-size: 13px; color: var(--mute); }
 .chip-n { margin-left: 6px; font-size: 12px; opacity: .65; font-variant-numeric: tabular-nums; }
 .search { display: flex; align-items: center; gap: 8px; background: var(--deep); border: 1px solid var(--line); border-radius: 14px; padding: 0 12px; color: var(--mute); }

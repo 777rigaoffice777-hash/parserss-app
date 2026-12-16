@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -26,6 +26,8 @@ function el(tag, attrs, ...kids) {
   return e;
 }
 const ICONS = {
+  left: '<path d="M15 5l-7 7 7 7"/>',
+  right: '<path d="M9 5l7 7-7 7"/>',
   tag: '<path d="M3 12.2V4a1 1 0 0 1 1-1h8.2a1 1 0 0 1 .7.3l8 8a1 1 0 0 1 0 1.4l-8.2 8.2a1 1 0 0 1-1.4 0l-8-8a1 1 0 0 1-.3-.7z"/><circle cx="7.5" cy="7.5" r="1.6"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
@@ -46,6 +48,32 @@ function icon(name) {
   s.setAttribute('class', 'ico');
   s.innerHTML = ICONS[name]; // только свои постоянные рисунки, без данных
   return s;
+}
+// Ряд фишек, который листается вбок, — со стрелками ‹ › по краям (владелец, 16.12.2026: «не могу пролистать модели дальше,
+// вижу только кусочек, нужны кнопки»: мышью вбок не прокрутить). Всё помещается — стрелок нет; дошли до края — стрелка гаснет.
+function scroller(box, cls) {
+  const go = (dir) => box.scrollBy({ left: dir * Math.max(120, box.clientWidth * .8),
+    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  const prev = el('button', { type: 'button', class: 'scr-btn', 'aria-label': 'Листать назад', title: 'Назад', onclick: () => go(-1) }, icon('left'));
+  const next = el('button', { type: 'button', class: 'scr-btn', 'aria-label': 'Листать дальше', title: 'Дальше', onclick: () => go(1) }, icon('right'));
+  const wrap = el('div', { class: 'scroller' + (cls ? ' ' + cls : '') }, prev, box, next);
+  const update = () => {
+    const max = box.scrollWidth - box.clientWidth;
+    prev.hidden = next.hidden = !box.overflows(); // меряем по всей ширине: сами стрелки занимают место
+    prev.disabled = box.scrollLeft <= 4;
+    next.disabled = box.scrollLeft >= max - 4;
+  };
+  box.addEventListener('scroll', update, { passive: true });
+  box.overflows = () => box.scrollWidth > wrap.clientWidth + 4;
+  box.updateArrows = update;
+  // Выбранная фишка — в видимой части ряда.
+  box.showChosen = () => {
+    const on = box.querySelector('.chip.on'), at = on ? on.offsetLeft - box.offsetLeft : 0;
+    if (on && (at < box.scrollLeft || at + on.offsetWidth > box.scrollLeft + box.clientWidth)) box.scrollLeft = Math.max(0, at - 60);
+  };
+  let first = true;
+  new ResizeObserver(() => { update(); if (first && box.clientWidth) { first = false; box.showChosen(); } }).observe(wrap);
+  return wrap;
 }
 const safeHttps = (u) => { try { const x = new URL(u); return x.protocol === 'https:' ? x.href : null; } catch { return null; } };
 const ssUrl = (u) => { const h = safeHttps(u); return h && /^https:\/\/(www\.)?ss\.com\//.test(h) ? h : null; };
@@ -283,14 +311,17 @@ function screenFinds() {
   const head = el('header', { class: 'screen-head' }, el('h1', {}, 'Находки', el('span', { class: 'h-count', id: 'f-count' })), el('p', { class: 'lede', id: 'f-lede' }), el('p', { class: 'parsed', id: 'f-parsed' }), el('div', { class: 'appraise', id: 'appraise', hidden: true }));
   wrap.append(head);
   if (secs.length > 1) {
-    wrap.append(el('div', { class: 'chips', role: 'tablist' },
+    wrap.append(scroller(el('div', { class: 'chips', role: 'tablist' },
       [['', 'Все разделы'], ...secs.map(([u, t]) => [u, M.short(t)])].map(([u, t]) => el('button', { class: 'chip' + (S.f.sec === u ? ' on' : ''), type: 'button',
-        onclick: () => { S.f.sec = u; S.f.cols = {}; S.f.model = ''; S.shown = 40; render(); } }, t))));
+        onclick: () => { S.f.sec = u; S.f.cols = {}; S.f.model = ''; S.shown = 40; render(); } }, t)))));
   }
   const q = el('input', { type: 'search', placeholder: 'Модель, память, город…', 'aria-label': 'Поиск', value: S.f.q,
     oninput: (e) => { S.f.q = e.target.value; S.shown = 40; paintFinds(); } });
   wrap.append(el('label', { class: 'search' }, icon('search'), q));
-  wrap.append(el('div', { class: 'chips models', id: 'f-models', hidden: true, 'aria-label': 'Модели в объявлениях' }));
+  wrap.append(el('div', { class: 'models-box', hidden: true },
+    el('div', { class: 'models-head' }, el('span', { class: 'models-label' }),
+      el('button', { type: 'button', class: 'models-all', 'aria-controls': 'f-models', onclick: () => { S.modelsOpen = !S.modelsOpen; paintFinds(); } })),
+    scroller(el('div', { class: 'chips models', id: 'f-models', 'aria-label': 'Модели в объявлениях' }), 'for-models')));
   wrap.append(el('div', { class: 'toolbar' },
     el('button', { type: 'button', class: 'pill', id: 'f-sort', onclick: sortSheet }, icon('sort'), el('span')),
     el('button', { type: 'button', class: 'pill', id: 'f-filt', onclick: filterSheet }, icon('filter'), el('span')),
@@ -380,18 +411,28 @@ function paintAppraiseBar() {
 setInterval(() => { if (S.tab === 'finds') paintAppraise(); }, 1000);
 
 // Подсказки моделей под поиском: модели, найденные в объявлениях раздела, со счётчиком; нажал — только эта модель,
-// ещё раз — снова все. Меньше двух моделей — ряд не показываем.
+// ещё раз — снова все. Меньше двух моделей — ряд не показываем. «Показать все» раскрывает ряд в несколько строк (видеокарт —
+// больше 30 моделей, стрелками долго); выбрали модель — ряд сворачивается, чтобы сразу были видны объявления.
 function paintModels(rows) {
   const box = $('#f-models');
   if (!box) return;
   const chips = M.modelChips(rows.filter((x) => !x.gone));
   if (S.f.model && !chips.some(([m]) => m === S.f.model)) S.f.model = '';
-  box.hidden = chips.length < 2;
-  if (box.hidden) return;
-  box.replaceChildren(el('span', { class: 'models-label', text: 'Модели:' }), ...chips.map(([m, n]) => el('button', { type: 'button', class: 'chip' + (S.f.model === m ? ' on' : ''),
-    'aria-pressed': String(S.f.model === m), onclick: () => { S.f.model = S.f.model === m ? '' : m; S.shown = 40; paintFinds(); } }, m, el('span', { class: 'chip-n', text: String(n) }))));
-  const on = box.querySelector('.chip.on'); // выбранная модель — в видимой части ряда
-  if (on) box.scrollLeft = Math.max(0, on.offsetLeft - box.offsetLeft - 60);
+  const outer = box.closest('.models-box'), all = outer.querySelector('.models-all');
+  outer.hidden = chips.length < 2;
+  if (outer.hidden) return;
+  outer.querySelector('.models-label').textContent = 'Модели: ' + chips.length;
+  box.classList.toggle('open', !!S.modelsOpen);
+  all.textContent = S.modelsOpen ? 'Свернуть' : 'Показать все';
+  all.setAttribute('aria-expanded', String(!!S.modelsOpen));
+  const x = box.scrollLeft; // перерисовка не должна отматывать ряд к началу
+  box.replaceChildren(...chips.map(([m, n]) => el('button', { type: 'button', class: 'chip' + (S.f.model === m ? ' on' : ''),
+    'aria-pressed': String(S.f.model === m), onclick: () => { S.f.model = S.f.model === m ? '' : m; S.modelsOpen = false; S.shown = 40; paintFinds(); } }, m, el('span', { class: 'chip-n', text: String(n) }))));
+  box.updateArrows();
+  box.scrollLeft = x;
+  box.showChosen();
+  box.updateArrows();
+  all.hidden = !S.modelsOpen && !box.overflows(); // всё и так помещается
 }
 
 function findCard(x, n, cols) {
