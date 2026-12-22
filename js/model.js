@@ -330,6 +330,24 @@ export function lastFor(runs, url) {
 
 // --- Настройки (как server.js: merge и проверка разделов) -----------------------------------------------------
 // Порядок ключей — как в схеме; значения, которых нет в схеме, не теряются.
+// --- Мои объявления на ss.com (data/ss-ads.json, пишет parser/myads.js) ---
+// Ссылка на объявление с сайта или телефона → как в настройках; не объявление — null.
+export function adLink(v) {
+  let u;
+  try { u = new URL(String(v).trim()); } catch { return null; }
+  if (!/^((www|m)\.)?ss\.(com|lv)$/.test(u.hostname)) return null;
+  const p = u.pathname.replace(/^\/msg\/(lv|en)\//, '/msg/ru/');
+  return /^\/msg\/ru\/(?:[a-z0-9-]+\/)+[A-Za-z0-9=_-]+\.html$/.test(p) ? 'https://www.ss.com' + p : null;
+}
+// Строки вкладки: просмотры всего, прибавка к прошлому дню и по дням (bars — прибавка за каждый день замера).
+export function adRows(urls, db) {
+  return (urls || []).map((url) => {
+    const a = ((db || {}).ads || {})[url] || {}, h = a.history || [];
+    const bars = h.slice(1).map((p, i) => ({ day: p.day, n: Math.max(0, p.views - h[i].views) }));
+    return { ...a, url, bars: bars.slice(-14), plus: bars.length ? bars[bars.length - 1].n : null, since: h.length > 1 ? h[h.length - 2].day : null };
+  });
+}
+
 export function mergeSettings(schema, oldValues, newValues) {
   const out = {};
   for (const [g, gs] of Object.entries(schema.properties || {})) {

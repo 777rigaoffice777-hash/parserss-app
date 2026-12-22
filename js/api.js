@@ -127,6 +127,15 @@ export async function dispatch(sections, trigger = 'phone') {
   if (!r.ok) throw new ApiError('http', 'GitHub не запустил парсинг: ответ ' + r.status + '.', r.status);
 }
 
+// Замер просмотров наших объявлений (ss-ads.yml на GitHub; на компьютере его запускает сервер страницы).
+export async function measureAds() {
+  if (LOCAL) { const r = await (await local('/ssads', {})).json(); if (!r.ok) throw new ApiError('http', r.text || 'не запустилось', 0); return r.text; }
+  const r = await gh(repoPath() + '/actions/workflows/ss-ads.yml/dispatches', { method: 'POST', body: { ref: 'main' } });
+  if (r.status === 403 || r.status === 404) throw new ApiError('perm', 'У ключа нет права запускать замер: нужно «Actions: Read and write».', r.status);
+  if (!r.ok) throw new ApiError('http', 'GitHub не запустил замер: ответ ' + r.status + '.', r.status);
+  return 'Считаю просмотры на GitHub — числа появятся через 1–2 минуты.';
+}
+
 // Задание запуска на GitHub: его шаги с временем начала и конца — для полоски хода парсинга.
 export async function runJob(id) {
   const r = await gh(repoPath() + '/actions/runs/' + id + '/jobs', { cache: 'no-store' });

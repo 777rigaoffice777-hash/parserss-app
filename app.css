@@ -171,6 +171,27 @@ a { color: var(--blue); }
 .badge.deal.maybe { background: transparent; color: var(--sticker); border: 1px dashed var(--sticker); }
 .badge.gone { background: #6b7391; color: #fff; }
 
+/* Мои объявления: просмотры на ss.com */
+.ads-ctl { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 14px; }
+.ads-ctl .btn { flex: 1 1 150px; white-space: nowrap; }
+.ads { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.ad { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 12px; }
+.ad.gone { background: #2a3044; }
+.ad-title { color: var(--ink); text-decoration: none; font: 600 15px/1.3 var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ad-title:hover { text-decoration: underline; }
+.ad-nums { display: flex; align-items: flex-end; gap: 20px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ad-nums span { display: block; font-size: 12px; color: var(--mute); }
+.ad-nums b { display: block; font: 800 24px/1.1 var(--display); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.ad-views b { color: var(--sticker); }
+.ad-plus b { color: #5ee3a0; font-size: 18px; }
+.ad-bars { flex: 1; display: flex; align-items: flex-end; justify-content: flex-end; gap: 4px; height: 44px; min-width: 0; }
+.ad-bars i { flex: 0 1 12px; min-width: 3px; background: var(--blue); border-radius: 3px 3px 0 0; }
+.ad-nums .ad-first { flex: 1; text-align: right; }
+.ad-note { margin: 10px 0 0; font-size: 13px; color: var(--amber); }
+.ads-form { display: grid; gap: 14px; }
+.ads-form p { margin: 0 0 10px; }
+.ads-input { width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); color: var(--ink); }
+
 /* Цены и ценник */
 .prices { display: grid; grid-template-columns: auto 1fr auto; align-items: start; gap: 14px; margin-top: 12px; }
 .prices .sticker { align-self: center; }
@@ -307,7 +328,7 @@ select { appearance: none; padding-right: 34px; background-image: linear-gradien
 .savebar[hidden] { display: none; }
 
 /* Нижняя панель */
-.nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(4, 1fr);
+.nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(5, 1fr);
   height: calc(var(--nav-h) + var(--safe-b)); padding-bottom: var(--safe-b); background: rgba(13, 19, 38, .94); border-top: 1px solid var(--line); backdrop-filter: blur(12px); }
 .nav button { display: grid; justify-items: center; align-content: center; gap: 3px; border: 0; background: transparent; color: var(--faint); font-size: 11.5px; cursor: pointer; }
 .nav button .ico { width: 23px; height: 23px; }

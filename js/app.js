@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import * as M from './model.js';
 
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.6.0';
 const SNAP = 'parserss.data';
 const PAT_URL = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('ParserSS телефон')
   + '&description=' + encodeURIComponent('Приложение ParserSS на телефоне: читать находки, менять разделы, запускать парсинг.')
@@ -30,6 +30,7 @@ const ICONS = {
   right: '<path d="M9 5l7 7-7 7"/>',
   tag: '<path d="M3 12.2V4a1 1 0 0 1 1-1h8.2a1 1 0 0 1 .7.3l8 8a1 1 0 0 1 0 1.4l-8.2 8.2a1 1 0 0 1-1.4 0l-8-8a1 1 0 0 1-.3-.7z"/><circle cx="7.5" cy="7.5" r="1.6"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>',
+  chart: '<path d="M4 20h16M7 16v-5M12 16V5M17 16V9"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   more: '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
@@ -107,7 +108,7 @@ const S = {
   error: '',
   tree: null,      // дерево разделов ss.com (data/sscat.json), грузится при «Добавить раздел»
 };
-const TABS = ['finds', 'sections', 'history', 'more'];
+const TABS = ['finds', 'sections', 'stats', 'history', 'more'];
 
 function loadSnapshot() {
   try { const d = JSON.parse(localStorage.getItem(SNAP) || 'null'); if (d && d.sha) S.data = d; } catch { /* нет снимка */ }
@@ -127,10 +128,10 @@ function refresh(force) {
     try {
       const sha = await api.headSha();
       if (!force && S.data && S.data.sha === sha) { S.data.checkedAt = Date.now(); S.error = ''; paintHeader(); catchUp(); return; }
-      const files = ['data/listings.json', 'data/appraisals.json', 'data/runs.json', 'config/settings.json', 'config/settings.schema.json', 'parser/version.json', 'data/appraise-status.json'];
-      const [listings, appraisals, runs, settings, schema, version, appraiseStatus] = await Promise.all(files.map((p) => api.json(p, sha)));
+      const files = ['data/listings.json', 'data/appraisals.json', 'data/runs.json', 'config/settings.json', 'config/settings.schema.json', 'parser/version.json', 'data/appraise-status.json', 'data/ss-ads.json'];
+      const [listings, appraisals, runs, settings, schema, version, appraiseStatus, ssads] = await Promise.all(files.map((p) => api.json(p, sha)));
       S.data = { sha, listings: listings || {}, appraisals: appraisals || {}, runs: Array.isArray(runs) ? runs : [],
-        settings: settings || {}, schema: schema || { properties: {} }, version, appraiseStatus, checkedAt: Date.now() };
+        settings: settings || {}, schema: schema || { properties: {} }, version, appraiseStatus, ssads, checkedAt: Date.now() };
       S.error = '';
       saveSnapshot();
       if (!api.isLocal() && newerOnPc()) return;
@@ -294,7 +295,7 @@ function render() {
   const y = window.scrollY;
   const same = scr.dataset.tab === S.tab;
   scr.dataset.tab = S.tab;
-  scr.replaceChildren(({ finds: screenFinds, sections: screenSections, history: screenHistory, more: screenMore })[S.tab]());
+  scr.replaceChildren(({ finds: screenFinds, sections: screenSections, stats: screenStats, history: screenHistory, more: screenMore })[S.tab]());
   if (same) window.scrollTo(0, y);
   paintSavebar();
 }
@@ -847,6 +848,96 @@ async function saveDraft() {
   }
 }
 
+// --- Мои объявления: просмотры на ss.com ------------------------------------------------------------------------
+// Владелец, 22.12.2026: «статистику наших объявлений, которая будет обновляться раз в день 12 часов 00».
+const myUrls = () => ((S.data && S.data.settings && S.data.settings.myads) || {}).urls || [];
+let adsWait = 0; // до какого времени ждём новый замер
+function screenStats() {
+  const db = S.data.ssads || {}, rows = M.adRows(myUrls(), db);
+  const live = rows.filter((r) => !r.goneAt && r.views != null);
+  const total = live.reduce((n, r) => n + r.views, 0), plus = live.filter((r) => r.plus != null);
+  return el('section', { class: 'screen stats' },
+    el('header', { class: 'screen-head' }, el('h1', { text: 'Мои объявления' }),
+      el('p', { class: 'lede', text: live.length ? 'Уникальных просмотров на ss.com: ' + M.num(total)
+        + (plus.length ? ', за последний день +' + M.num(plus.reduce((n, r) => n + r.plus, 0)) : '') + '. Замер ' + M.when(db.updatedAt) + ', дальше — каждый день в 12:00.'
+        : 'Просмотры считаются каждый день в 12:00.' })),
+    el('div', { class: 'ads-ctl' },
+      el('button', { type: 'button', class: 'btn blue', disabled: Date.now() < adsWait, onclick: measureNow }, icon('refresh'), Date.now() < adsWait ? 'Считаю…' : 'Обновить сейчас'),
+      el('button', { type: 'button', class: 'btn ghost', onclick: addAdSheet }, '+ Добавить объявление')),
+    el('ol', { class: 'ads' }, rows.map(adCard)),
+    rows.length ? null : el('div', { class: 'empty-state small' }, el('p', { text: 'Добавьте ссылку на своё объявление на ss.com.' })),
+    el('p', { class: 'fine', text: 'Когда объявление продлевают, ss.com начинает счёт заново. Здесь просмотры складываются. Сам замер может добавить объявлению один просмотр.' }));
+}
+function adCard(r, i) {
+  const thumb = thumbUrl(r.thumb), max = Math.max(1, ...r.bars.map((b) => b.n));
+  const day = (d) => d.slice(8) + '.' + d.slice(5, 7);
+  return el('li', { class: 'ad' + (r.goneAt ? ' gone' : '') },
+    el('div', { class: 'find-top' },
+      el('div', { class: 'ph' }, el('span', { class: 'rn', text: String(i + 1) }), thumb ? el('img', { src: thumb, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null),
+      el('div', { class: 'find-main' },
+        el('a', { class: 'ad-title', href: ssUrl(r.url), target: '_blank', rel: 'noopener', text: r.title || 'Новое объявление, ждёт первого замера' }),
+        el('div', { class: 'find-sub' }, r.section ? el('span', { text: r.section }) : null, el('span', { text: r.price ? M.money(r.price) : r.title ? 'без цены' : '' }),
+          r.postedAt ? el('span', { text: 'подано ' + day(r.postedAt.slice(0, 10)) }) : null)),
+      el('button', { type: 'button', class: 'round', title: 'Убрать из статистики', 'aria-label': 'Убрать из статистики объявление ' + (i + 1), onclick: () => removeAdSheet(r, i + 1) }, icon('close'))),
+    el('div', { class: 'ad-nums' },
+      el('div', { class: 'ad-views' }, el('b', { text: r.views == null ? '—' : M.num(r.views) }), el('span', { text: r.views == null ? 'просмотров' : M.plural(r.views, 'просмотр', 'просмотра', 'просмотров').replace(/^[\d\s\u00a0]+/, '') })),
+      r.plus != null ? el('div', { class: 'ad-plus' }, el('b', { text: '+' + M.num(r.plus) }), el('span', { text: 'с ' + day(r.since) })) : null,
+      r.bars.length ? el('div', { class: 'ad-bars', role: 'img', 'aria-label': 'Просмотры по дням: ' + r.bars.map((b) => day(b.day) + ' — ' + b.n).join(', ') },
+        r.bars.map((b) => { const i = el('i', { title: day(b.day) + ': +' + b.n }); i.style.height = Math.max(6, Math.round(b.n / max * 100)) + '%'; return i; })) // не атрибутом style: его не пускает CSP
+        : r.views != null ? el('span', { class: 'ad-first', text: 'Прибавка по дням появится после следующего замера.' }) : null),
+    r.goneAt ? el('p', { class: 'ad-note', text: 'Снято с ss.com, замечено ' + M.dayMonth(r.goneAt) + '.' })
+      : r.error ? el('p', { class: 'ad-note', text: 'Последний замер не удался: ' + r.error + (r.lastSeenAt ? '. Число от ' + M.when(r.lastSeenAt) : '') + '.' }) : null);
+}
+async function measureNow() {
+  const was = (S.data.ssads || {}).updatedAt;
+  adsWait = Date.now() + 180e3;
+  render();
+  try { toast(await api.measureAds()); } catch (e) { adsWait = 0; render(); if (e.kind === 'auth') fail(e); else toast('Не запустилось: ' + e.message, 'bad'); return; }
+  while (Date.now() < adsWait) {
+    await new Promise((r) => setTimeout(r, 8000));
+    if (!api.auth()) return;
+    await refresh();
+    if ((S.data.ssads || {}).updatedAt !== was) { adsWait = 0; render(); toast('Статистика обновлена.'); return; }
+  }
+  adsWait = 0;
+  render();
+  toast('Нового замера пока нет. ss.com мог не отдать счётчик — следующая попытка сама.', 'bad');
+}
+// Список объявлений сохраняется сразу, без кнопки «Сохранить».
+async function saveAds(change) {
+  for (let i = 0; ; i++) {
+    const cur = await api.fileWithSha('config/settings.json'), old = JSON.parse(cur.text);
+    const merged = M.mergeSettings(S.data.schema, old, { myads: { urls: change((old.myads || {}).urls || []) } });
+    try { await api.writeFile('config/settings.json', JSON.stringify(merged, null, 2) + '\n', cur.sha, 'Список моих объявлений изменён в приложении'); break; }
+    catch (e) { if (e.kind !== 'conflict' || i >= 2) throw e; }
+  }
+  await refresh(true);
+}
+function adsSheet(title, body, name, cls, run) {
+  const err = el('p', { class: 'ad-note', hidden: true });
+  const btn = el('button', { type: 'button', class: 'btn wide ' + cls, onclick: async () => {
+    btn.disabled = true;
+    try { const after = await run(); closeSheet(); if (after) after(); } catch (e) { err.textContent = e.message; err.hidden = false; btn.disabled = false; }
+  } }, name);
+  sheet(title, el('div', { class: 'ads-form' }, body, err, btn));
+}
+function addAdSheet() {
+  const inp = el('input', { type: 'url', class: 'ads-input', placeholder: 'https://www.ss.com/msg/ru/….html', 'aria-label': 'Ссылка на объявление', autocomplete: 'off' });
+  adsSheet('Добавить объявление', el('div', {}, el('p', { text: 'Откройте своё объявление на ss.com, скопируйте ссылку и вставьте сюда.' }), inp), 'Добавить', 'primary', async () => {
+    const link = M.adLink(inp.value);
+    if (!link) throw new Error('Это не ссылка на объявление ss.com. Она должна содержать /msg/ и заканчиваться на .html');
+    if (myUrls().includes(link)) throw new Error('Это объявление уже в списке.');
+    await saveAds((l) => [...l.filter((u) => u !== link), link]);
+    return measureNow;
+  });
+}
+function removeAdSheet(r, n) {
+  adsSheet('Убрать из статистики?', el('p', { text: n + '. ' + (r.title || r.url) + ' На ss.com объявление останется. Накопленные просмотры сохранятся: добавите ссылку снова — вернутся.' }), 'Убрать', 'danger', async () => {
+    await saveAds((l) => l.filter((u) => u !== r.url));
+    return () => toast('Объявление убрано из статистики.');
+  });
+}
+
 // --- История ------------------------------------------------------------------------------------------------------
 function screenHistory() {
   const runs = S.data.runs;
@@ -1017,7 +1108,7 @@ function renderLogin(message) {
 function shell() {
   document.body.className = '';
   const nav = el('nav', { class: 'nav', 'aria-label': 'Разделы приложения' },
-    [['finds', 'Находки', 'tag'], ['sections', 'Разделы', 'list'], ['history', 'История', 'clock'], ['more', 'Ещё', 'more']].map(([t, name, ic]) =>
+    [['finds', 'Находки', 'tag'], ['sections', 'Разделы', 'list'], ['stats', 'Мои', 'chart'], ['history', 'История', 'clock'], ['more', 'Ещё', 'more']].map(([t, name, ic]) =>
       el('button', { type: 'button', 'data-tab': t, onclick: () => go(t) }, icon(ic), el('span', { text: name }))));
   document.body.replaceChildren(
     el('header', { class: 'appbar' },
